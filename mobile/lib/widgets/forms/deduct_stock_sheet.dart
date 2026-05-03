@@ -1,0 +1,120 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/constants/app_colors.dart';
+import '../../core/models/inventory_item_model.dart';
+import '../../core/utils/responsive.dart';
+import '../../providers/inventory_provider.dart';
+import '../kk_sheet.dart';
+
+class DeductStockSheet extends ConsumerStatefulWidget {
+  final InventoryItemModel? initialItem;
+  const DeductStockSheet({super.key, this.initialItem});
+
+  @override
+  ConsumerState<DeductStockSheet> createState() => _DeductStockSheetState();
+}
+
+class _DeductStockSheetState extends ConsumerState<DeductStockSheet> {
+  String? _itemId;
+  final _qtyCtrl = TextEditingController();
+  final _reasonCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialItem != null) {
+      _itemId = widget.initialItem!.id;
+    }
+  }
+
+  @override
+  void dispose() {
+    _qtyCtrl.dispose();
+    _reasonCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_itemId == null) return;
+    final qty = double.tryParse(_qtyCtrl.text) ?? 0;
+    if (qty <= 0) return;
+    await ref.read(inventoryProvider.notifier).deductStock(_itemId!, qty);
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = ref.watch(inventoryProvider);
+    if (_itemId == null && items.isNotEmpty) {
+      _itemId = items.first.id;
+    }
+
+    final selected = items.where((i) => i.id == _itemId).isNotEmpty
+        ? items.firstWhere((i) => i.id == _itemId)
+        : null;
+
+    return KkSheet(
+      title: 'Record Usage / Deduct Stock',
+      saveLabel: 'Deduct',
+      onSave: _save,
+      child: Column(
+        children: [
+          KkField(
+            label: 'Item',
+            child: DropdownButtonFormField<String>(
+              value: _itemId,
+              decoration: const InputDecoration(),
+              isExpanded: true,
+              items: items
+                  .map((i) => DropdownMenuItem(
+                        value: i.id,
+                        child: Row(
+                          children: [
+                            Expanded(child: Text(i.name, overflow: TextOverflow.ellipsis)),
+                            Text(
+                              '${i.quantity.toStringAsFixed(i.quantity % 1 == 0 ? 0 : 1)} ${i.unit}',
+                              style: TextStyle(
+                                fontSize: context.sp(10),
+                                color: i.isOut ? AppColors.red : AppColors.n400,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ))
+                  .toList(),
+              onChanged: (v) => setState(() => _itemId = v),
+            ),
+          ),
+
+          KkField(
+            label: 'Quantity Used / Removed',
+            child: TextFormField(
+              controller: _qtyCtrl,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                hintText: 'e.g. 10',
+                suffixText: selected?.unit ?? '',
+                helperText: selected != null
+                    ? 'Current stock: ${selected.quantity.toStringAsFixed(selected.quantity % 1 == 0 ? 0 : 1)} ${selected.unit}'
+                    : null,
+                helperStyle: TextStyle(
+                  color: selected?.isOut == true ? AppColors.red : AppColors.n400,
+                ),
+              ),
+            ),
+          ),
+
+          KkField(
+            label: 'Reason (optional)',
+            child: TextFormField(
+              controller: _reasonCtrl,
+              decoration: const InputDecoration(hintText: 'e.g. Fed to House A, Expired, Spillage'),
+            ),
+          ),
+
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}

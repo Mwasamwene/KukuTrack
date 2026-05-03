@@ -1,0 +1,85 @@
+class InventoryItemModel {
+  final String id;
+  final String name;
+  final String category; // commercial_feed | local_ingredient | health
+  final double quantity;
+  final String unit; // kg | litres | doses | bags
+  final double threshold;
+  final double dailyUsage;
+  final double pricePerUnit;
+  final String supplier;
+  final DateTime? expiryDate;
+
+  const InventoryItemModel({
+    required this.id,
+    required this.name,
+    required this.category,
+    required this.quantity,
+    required this.unit,
+    required this.threshold,
+    required this.dailyUsage,
+    required this.pricePerUnit,
+    required this.supplier,
+    this.expiryDate,
+  });
+
+  bool get isLow => quantity > 0 && quantity <= threshold;
+  bool get isCritical => quantity <= threshold * 0.5;
+  bool get isOut => quantity <= 0;
+
+  int get daysRemaining {
+    if (dailyUsage <= 0) return -1;
+    return (quantity / dailyUsage).floor();
+  }
+
+  InventoryItemModel copyWith({
+    String? id,
+    String? name,
+    String? category,
+    double? quantity,
+    String? unit,
+    double? threshold,
+    double? dailyUsage,
+    double? pricePerUnit,
+    String? supplier,
+    DateTime? expiryDate,
+  }) =>
+      InventoryItemModel(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        category: category ?? this.category,
+        quantity: quantity ?? this.quantity,
+        unit: unit ?? this.unit,
+        threshold: threshold ?? this.threshold,
+        dailyUsage: dailyUsage ?? this.dailyUsage,
+        pricePerUnit: pricePerUnit ?? this.pricePerUnit,
+        supplier: supplier ?? this.supplier,
+        expiryDate: expiryDate ?? this.expiryDate,
+      );
+
+  factory InventoryItemModel.fromMap(Map m) => InventoryItemModel(
+        id: (m['id'] ?? '').toString(),
+        name: (m['name'] ?? '').toString(),
+        category: (m['category'] ?? 'commercial_feed').toString(),
+        quantity: double.tryParse(m['quantity'].toString()) ?? 0,
+        unit: (m['unit'] ?? 'kg').toString(),
+        threshold: double.tryParse(m['threshold'].toString()) ?? 0,
+        dailyUsage: double.tryParse(m['dailyUsage'].toString()) ?? 0,
+        pricePerUnit: double.tryParse(m['pricePerUnit'].toString()) ?? 0,
+        supplier: (m['supplier'] ?? '').toString(),
+        expiryDate: m['expiryDate'] != null ? DateTime.tryParse(m['expiryDate'].toString()) : null,
+      );
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'name': name,
+        'category': category,
+        'quantity': quantity,
+        'unit': unit,
+        'threshold': threshold,
+        'dailyUsage': dailyUsage,
+        'pricePerUnit': pricePerUnit,
+        'supplier': supplier,
+        if (expiryDate != null) 'expiryDate': expiryDate!.toIso8601String(),
+      };
+}
