@@ -2,7 +2,8 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const morgan = require('morgan');
-const mongoose = require('mongoose');
+
+require('./db'); // initialize SQLite and create tables
 
 const authRoutes = require('./routes/auth');
 const farmRoutes = require('./routes/farms');
@@ -11,6 +12,7 @@ const taskRoutes = require('./routes/tasks');
 const feedRoutes = require('./routes/feed');
 const eggRoutes = require('./routes/eggs');
 const mortalityRoutes = require('./routes/mortality');
+const diseaseRoutes = require('./routes/diseases');
 const saleRoutes = require('./routes/sales');
 const inventoryRoutes = require('./routes/inventory');
 const healthRoutes = require('./routes/health');
@@ -30,6 +32,7 @@ app.use('/api/tasks', taskRoutes);
 app.use('/api/feed', feedRoutes);
 app.use('/api/eggs', eggRoutes);
 app.use('/api/mortality', mortalityRoutes);
+app.use('/api/diseases', diseaseRoutes);
 app.use('/api/sales', saleRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/health', healthRoutes);
@@ -44,14 +47,4 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 5000;
-
-mongoose
-  .connect(process.env.MONGODB_URI)
-  .then(() => {
-    console.log('MongoDB connected');
-    app.listen(PORT, () => console.log(`KukuTrack API running on port ${PORT}`));
-  })
-  .catch((err) => {
-    console.error('MongoDB connection error:', err);
-    process.exit(1);
-  });
+app.listen(PORT, () => console.log(`KukuTrack API running on port ${PORT}`));

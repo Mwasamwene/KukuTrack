@@ -1,48 +1,69 @@
 const router = require('express').Router();
 const auth = require('../middleware/auth');
-const MortalityRecord = require('../models/MortalityRecord');
-const Flock = require('../models/Flock');
-const Farm = require('../models/Farm');
+const { db, toCamel, getUserFarmIds } = require('../db');
 
-async function userFarmIds(userId) {
-  const farms = await Farm.find({ $or: [{ owner: userId }, { workers: userId }] }).select('_id');
-  return farms.map((f) => f._id);
-}
-
-router.get('/', auth, async (req, res) => {
+router.get('/', auth, (req, res) => {
   try {
-    const farmIds = await userFarmIds(req.user._id);
-    const records = await MortalityRecord.find({ farm: { $in: farmIds } })
-      .populate('flock', 'batchNumber houseName')
-      .sort('-date');
+    const farmIds = getUserFarmIds(req.user.id);
+    if (!farmIds.length) return res.json({ records: [] });
+    const rows = db
+      .prepare(
+        `SELECT mr.*, f.batch_number AS flock_batch_number, f.house_name AS flock_house_name
+         FROM mortality_records mr LEFT JOIN flocks f ON f.id = mr.flock_id
+         WHERE mr.farm_id IN (${farmIds.join(',')})
+         ORDER BY mr.date DESC`
+      )
+      .all();
+    const records = rows.map((row) => {
+      const { flock_batch_number, flock_house_name, ...rest } = row;
+      const rec = toCamel(rest);
+      if (row.flock_id) rec.flock = { id: row.flock_id, batchNumber: flock_batch_number, houseName: flock_house_name };
+      return rec;
+    });
     res.json({ records });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.post('/', auth, async (req, res) => {
+router.post('/', auth, (req, res) => {
   try {
-    const record = await MortalityRecord.create(req.body);
-    await Flock.findByIdAndUpdate(req.body.flock, { $inc: { currentCount: -req.body.count } });
+    const { farmId, flockId, count, cause, date, notes } = req.body;
+    const result = db
+      .prepare(
+        `INSERT INTO mortality_records (farm_id, flock_id, count, cause, date, notes)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(farmId, flockId || null, count || 0, cause || null, date || null, notes || null);
+    if (flockId && count) {
+      db.prepare("UPDATE flocks SET current_count = MAX(0, current_count - ?), updated_at = datetime('now') WHERE id = ?")
+        .run(count, flockId);
+    }
+    const record = toCamel(db.prepare('SELECT * FROM mortality_records WHERE id = ?').get(result.lastInsertRowid));
     res.status(201).json({ record });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', auth, (req, res) => {
   try {
-    const record = await MortalityRecord.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    res.json({ record });
+    const curr = db.prepare('SELECT * FROM mortality_records WHERE id = ?').get(req.params.id);
+    if (!curr) return res.status(404).json({ error: 'Record not found' });
+    const b = req.body;
+    db.prepare(
+      `UPDATE mortality_records SET count = ?, cause = ?, date = ?, notes = ?,
+       updated_at = datetime('now') WHERE id = ?`
+    ).run(b.count ?? curr.count, b.cause ?? curr.cause, b.date ?? curr.date, b.notes ?? curr.notes, curr.id);
+    res.json({ record: toCamel(db.prepare('SELECT * FROM mortality_records WHERE id = ?').get(curr.id)) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', auth, (req, res) => {
   try {
-    await MortalityRecord.findByIdAndDelete(req.params.id);
+    db.prepare('DELETE FROM mortality_records WHERE id = ?').run(req.params.id);
     res.json({ message: 'Record deleted' });
   } catch (err) {
     res.status(500).json({ error: err.message });

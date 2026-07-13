@@ -1,56 +1,61 @@
 const router = require('express').Router();
 const auth = require('../middleware/auth');
-const Farm = require('../models/Farm');
-const Flock = require('../models/Flock');
-const Task = require('../models/Task');
-const EggCollection = require('../models/EggCollection');
-const MortalityRecord = require('../models/MortalityRecord');
-const Sale = require('../models/Sale');
-const { InventoryItem } = require('../models/InventoryItem');
-const VaccinationRecord = require('../models/VaccinationRecord');
+const { db, getUserFarmIds } = require('../db');
 
-router.get('/', auth, async (req, res) => {
+router.get('/', auth, (req, res) => {
   try {
-    const farms = await Farm.find({ $or: [{ owner: req.user._id }, { workers: req.user._id }] });
-    const farmIds = farms.map((f) => f._id);
+    const farmIds = getUserFarmIds(req.user.id);
+    const empty = {
+      totalBirds: 0, activeBatches: 0, tasksToday: { done: 0, total: 0 },
+      eggsToday: 0, mortality7d: 0, lowStockCount: 0, overdueVaccinesCount: 0,
+      creditBalance: 0, farms: 0,
+    };
+    if (!farmIds.length) return res.json(empty);
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(today.getDate() + 1);
-    const weekAgo = new Date(today);
-    weekAgo.setDate(today.getDate() - 7);
+    const ids = farmIds.join(',');
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString();
+    const weekAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7).toISOString();
 
-    const [flocks, tasks, todayEggs, weekMortality, lowStock, overdueVaccines, creditSales] =
-      await Promise.all([
-        Flock.find({ farm: { $in: farmIds }, status: 'active' }),
-        Task.find({ farm: { $in: farmIds }, date: { $gte: today, $lt: tomorrow } }),
-        EggCollection.find({ farm: { $in: farmIds }, date: { $gte: today, $lt: tomorrow } }),
-        MortalityRecord.find({ farm: { $in: farmIds }, date: { $gte: weekAgo } }),
-        InventoryItem.find({
-          farm: { $in: farmIds },
-          $expr: { $lte: ['$currentQty', '$lowStockThreshold'] },
-        }),
-        VaccinationRecord.find({ farm: { $in: farmIds }, status: 'overdue' }),
-        Sale.find({ farm: { $in: farmIds }, isCredit: true, isPaid: false }),
-      ]);
+    const flockStats = db
+      .prepare(`SELECT COUNT(*) AS batches, COALESCE(SUM(current_count), 0) AS birds FROM flocks WHERE farm_id IN (${ids}) AND status = 'active'`)
+      .get();
 
-    const totalBirds = flocks.reduce((s, f) => s + f.currentCount, 0);
-    const totalEggsToday = todayEggs.reduce((s, e) => s + e.totalEggs, 0);
-    const totalMortality7d = weekMortality.reduce((s, m) => s + m.count, 0);
-    const tasksDone = tasks.filter((t) => t.done).length;
-    const creditBalance = creditSales.reduce((s, sale) => s + (sale.totalAmount - sale.amountPaid), 0);
+    const taskStats = db
+      .prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(done), 0) AS done FROM tasks WHERE farm_id IN (${ids}) AND date >= ? AND date < ?`)
+      .get(todayStart, todayEnd);
+
+    const eggsToday = db
+      .prepare(`SELECT COALESCE(SUM(total_eggs), 0) AS total FROM egg_collections WHERE farm_id IN (${ids}) AND date >= ? AND date < ?`)
+      .get(todayStart, todayEnd).total;
+
+    const mortality7d = db
+      .prepare(`SELECT COALESCE(SUM(count), 0) AS total FROM mortality_records WHERE farm_id IN (${ids}) AND date >= ?`)
+      .get(weekAgo).total;
+
+    const lowStockCount = db
+      .prepare(`SELECT COUNT(*) AS c FROM inventory_items WHERE farm_id IN (${ids}) AND current_qty <= low_stock_threshold`)
+      .get().c;
+
+    const overdueVaccinesCount = db
+      .prepare(`SELECT COUNT(*) AS c FROM vaccination_records WHERE farm_id IN (${ids}) AND status = 'overdue'`)
+      .get().c;
+
+    const creditBalance = db
+      .prepare(`SELECT COALESCE(SUM(total_amount - amount_paid), 0) AS bal FROM sales WHERE farm_id IN (${ids}) AND is_credit = 1 AND is_paid = 0`)
+      .get().bal;
 
     res.json({
-      totalBirds,
-      activeBatches: flocks.length,
-      tasksToday: { done: tasksDone, total: tasks.length },
-      eggsToday: totalEggsToday,
-      mortality7d: totalMortality7d,
-      lowStockCount: lowStock.length,
-      overdueVaccinesCount: overdueVaccines.length,
+      totalBirds: flockStats.birds,
+      activeBatches: flockStats.batches,
+      tasksToday: { done: taskStats.done, total: taskStats.total },
+      eggsToday,
+      mortality7d,
+      lowStockCount,
+      overdueVaccinesCount,
       creditBalance,
-      farms: farms.length,
+      farms: farmIds.length,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });

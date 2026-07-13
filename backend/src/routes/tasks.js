@@ -1,53 +1,79 @@
 const router = require('express').Router();
 const auth = require('../middleware/auth');
-const Task = require('../models/Task');
-const Farm = require('../models/Farm');
+const { db, toCamel, getUserFarmIds } = require('../db');
 
-async function userFarmIds(userId) {
-  const farms = await Farm.find({ $or: [{ owner: userId }, { workers: userId }] }).select('_id');
-  return farms.map((f) => f._id);
-}
-
-router.get('/', auth, async (req, res) => {
+router.get('/', auth, (req, res) => {
   try {
-    const farmIds = await userFarmIds(req.user._id);
-    const query = { farm: { $in: farmIds } };
-    if (req.query.farm) query.farm = req.query.farm;
+    const farmIds = getUserFarmIds(req.user.id);
+    if (!farmIds.length) return res.json({ tasks: [] });
+    const ids = req.query.farm ? [Number(req.query.farm)] : farmIds;
+    let sql = `SELECT * FROM tasks WHERE farm_id IN (${ids.join(',')})`;
+    const params = [];
     if (req.query.date) {
       const d = new Date(req.query.date);
-      const next = new Date(d);
-      next.setDate(d.getDate() + 1);
-      query.date = { $gte: d, $lt: next };
+      const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString();
+      const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).toISOString();
+      sql += ' AND date >= ? AND date < ?';
+      params.push(start, end);
     }
-    const tasks = await Task.find(query).sort('date');
+    sql += ' ORDER BY date ASC';
+    const tasks = db.prepare(sql).all(...params).map(toCamel);
     res.json({ tasks });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.post('/', auth, async (req, res) => {
+router.post('/', auth, (req, res) => {
   try {
-    const task = await Task.create(req.body);
+    const { farmId, flockId, name, birdType, timeOfDay, scheduledTime, date, done, overdue, recurring, notes } = req.body;
+    const result = db
+      .prepare(
+        `INSERT INTO tasks (farm_id, flock_id, name, bird_type, time_of_day, scheduled_time, date, done, overdue, recurring, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        farmId, flockId || null, name, birdType || null, timeOfDay || null,
+        scheduledTime || null, date || null,
+        done ? 1 : 0, overdue ? 1 : 0, recurring ? 1 : 0, notes || null
+      );
+    const task = toCamel(db.prepare('SELECT * FROM tasks WHERE id = ?').get(result.lastInsertRowid));
     res.status(201).json({ task });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', auth, (req, res) => {
   try {
-    const task = await Task.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    if (!task) return res.status(404).json({ error: 'Task not found' });
-    res.json({ task });
+    const curr = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
+    if (!curr) return res.status(404).json({ error: 'Task not found' });
+    const b = req.body;
+    db.prepare(
+      `UPDATE tasks SET name = ?, bird_type = ?, time_of_day = ?, scheduled_time = ?,
+       date = ?, done = ?, overdue = ?, recurring = ?, notes = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(
+      b.name ?? curr.name,
+      b.birdType ?? curr.bird_type,
+      b.timeOfDay ?? curr.time_of_day,
+      b.scheduledTime ?? curr.scheduled_time,
+      b.date ?? curr.date,
+      b.done !== undefined ? (b.done ? 1 : 0) : curr.done,
+      b.overdue !== undefined ? (b.overdue ? 1 : 0) : curr.overdue,
+      b.recurring !== undefined ? (b.recurring ? 1 : 0) : curr.recurring,
+      b.notes ?? curr.notes,
+      curr.id
+    );
+    res.json({ task: toCamel(db.prepare('SELECT * FROM tasks WHERE id = ?').get(curr.id)) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', auth, (req, res) => {
   try {
-    await Task.findByIdAndDelete(req.params.id);
+    db.prepare('DELETE FROM tasks WHERE id = ?').run(req.params.id);
     res.json({ message: 'Task deleted' });
   } catch (err) {
     res.status(500).json({ error: err.message });

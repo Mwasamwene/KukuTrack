@@ -1,74 +1,103 @@
 const router = require('express').Router();
 const auth = require('../middleware/auth');
-const { InventoryItem, StockActivity } = require('../models/InventoryItem');
-const Farm = require('../models/Farm');
+const { db, toCamel, getUserFarmIds } = require('../db');
 
-async function userFarmIds(userId) {
-  const farms = await Farm.find({ $or: [{ owner: userId }, { workers: userId }] }).select('_id');
-  return farms.map((f) => f._id);
-}
-
-router.get('/', auth, async (req, res) => {
+router.get('/activity', auth, (req, res) => {
   try {
-    const farmIds = await userFarmIds(req.user._id);
-    const query = { farm: { $in: farmIds } };
-    if (req.query.farm) query.farm = req.query.farm;
-    const items = await InventoryItem.find(query).sort('name');
+    const farmIds = getUserFarmIds(req.user.id);
+    if (!farmIds.length) return res.json({ activities: [] });
+    const rows = db
+      .prepare(
+        `SELECT sa.*, i.name AS item_name, i.unit AS item_unit
+         FROM stock_activities sa JOIN inventory_items i ON i.id = sa.item_id
+         WHERE sa.farm_id IN (${farmIds.join(',')})
+         ORDER BY sa.date DESC LIMIT 50`
+      )
+      .all();
+    const activities = rows.map((row) => {
+      const { item_name, item_unit, ...rest } = row;
+      const act = toCamel(rest);
+      act.item = { id: row.item_id, name: item_name, unit: item_unit };
+      return act;
+    });
+    res.json({ activities });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/', auth, (req, res) => {
+  try {
+    const farmIds = getUserFarmIds(req.user.id);
+    if (!farmIds.length) return res.json({ items: [] });
+    const ids = req.query.farm ? [Number(req.query.farm)] : farmIds;
+    const items = db
+      .prepare(`SELECT * FROM inventory_items WHERE farm_id IN (${ids.join(',')}) ORDER BY name ASC`)
+      .all()
+      .map(toCamel);
     res.json({ items });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.post('/', auth, async (req, res) => {
+router.post('/', auth, (req, res) => {
   try {
-    const item = await InventoryItem.create(req.body);
+    const { farmId, name, category, currentQty, unit, lowStockThreshold, costPerUnit } = req.body;
+    const result = db
+      .prepare(
+        `INSERT INTO inventory_items (farm_id, name, category, current_qty, unit, low_stock_threshold, cost_per_unit)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(farmId, name, category || null, currentQty || 0, unit || null, lowStockThreshold || 0, costPerUnit || 0);
+    const item = toCamel(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(result.lastInsertRowid));
     res.status(201).json({ item });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', auth, (req, res) => {
   try {
-    const item = await InventoryItem.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    res.json({ item });
+    const curr = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(req.params.id);
+    if (!curr) return res.status(404).json({ error: 'Item not found' });
+    const b = req.body;
+    db.prepare(
+      `UPDATE inventory_items SET name = ?, category = ?, unit = ?, low_stock_threshold = ?,
+       cost_per_unit = ?, updated_at = datetime('now') WHERE id = ?`
+    ).run(
+      b.name ?? curr.name,
+      b.category ?? curr.category,
+      b.unit ?? curr.unit,
+      b.lowStockThreshold ?? curr.low_stock_threshold,
+      b.costPerUnit ?? curr.cost_per_unit,
+      curr.id
+    );
+    res.json({ item: toCamel(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(curr.id)) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.post('/:id/stock', auth, async (req, res) => {
+router.post('/:id/stock', auth, (req, res) => {
   try {
     const { action, quantity, totalCost, date, notes, farmId } = req.body;
-    const item = await InventoryItem.findById(req.params.id);
+    const item = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(req.params.id);
     if (!item) return res.status(404).json({ error: 'Item not found' });
     const delta = action === 'added' ? quantity : -quantity;
-    item.currentQty = Math.max(0, item.currentQty + delta);
-    await item.save();
-    const activity = await StockActivity.create({
-      farm: farmId || item.farm,
-      item: item._id,
-      action,
-      quantity,
-      totalCost,
-      date: date || new Date(),
-      notes,
+    const newQty = Math.max(0, item.current_qty + delta);
+    db.prepare("UPDATE inventory_items SET current_qty = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(newQty, item.id);
+    const result = db
+      .prepare(
+        `INSERT INTO stock_activities (farm_id, item_id, action, quantity, total_cost, date, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(farmId || item.farm_id, item.id, action, quantity, totalCost || null, date || new Date().toISOString(), notes || null);
+    res.json({
+      item: toCamel(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(item.id)),
+      activity: toCamel(db.prepare('SELECT * FROM stock_activities WHERE id = ?').get(result.lastInsertRowid)),
     });
-    res.json({ item, activity });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.get('/activity', auth, async (req, res) => {
-  try {
-    const farmIds = await userFarmIds(req.user._id);
-    const activities = await StockActivity.find({ farm: { $in: farmIds } })
-      .populate('item', 'name unit')
-      .sort('-date')
-      .limit(50);
-    res.json({ activities });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
