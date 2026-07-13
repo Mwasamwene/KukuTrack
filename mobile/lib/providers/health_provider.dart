@@ -3,6 +3,7 @@ import '../core/database/app_database.dart';
 import '../core/constants/vaccine_schedules.dart';
 import '../core/models/flock_model.dart';
 import '../core/models/health_event_model.dart';
+import '../core/services/sync_service.dart';
 
 class HealthNotifier extends StateNotifier<List<HealthEventModel>> {
   HealthNotifier() : super([]) {
@@ -38,6 +39,7 @@ class HealthNotifier extends StateNotifier<List<HealthEventModel>> {
             isCompleted: false,
           );
           await _db.upsert('health_events', event.toMap());
+          await SyncMeta.markDirty('healthEvent', event.id);
           changed = true;
         }
       }
@@ -58,11 +60,13 @@ class HealthNotifier extends StateNotifier<List<HealthEventModel>> {
       notes: notes,
     );
     await _db.upsert('health_events', updated.toMap());
+    await SyncMeta.markDirty('healthEvent', updated.id);
     state = state.map((e) => e.id == id ? updated : e).toList();
   }
 
   Future<void> add(HealthEventModel event) async {
     await _db.upsert('health_events', event.toMap());
+    await SyncMeta.markDirty('healthEvent', event.id);
     state = [...state, event]..sort((a, b) => a.dueDate.compareTo(b.dueDate));
   }
 

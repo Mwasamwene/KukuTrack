@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/database/app_database.dart';
 import '../core/models/egg_collection_model.dart';
+import '../core/services/sync_service.dart';
 
 class EggNotifier extends StateNotifier<List<EggCollectionModel>> {
   EggNotifier() : super([]) {
@@ -16,6 +17,7 @@ class EggNotifier extends StateNotifier<List<EggCollectionModel>> {
 
   Future<void> add(EggCollectionModel collection) async {
     await _db.upsert('eggs', collection.toMap());
+    await SyncMeta.markDirty('egg', collection.id);
     state = [...state, collection];
   }
 

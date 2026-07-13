@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/database/app_database.dart';
 import '../core/models/sale_model.dart';
+import '../core/services/sync_service.dart';
 
 class SaleNotifier extends StateNotifier<List<SaleModel>> {
   SaleNotifier() : super([]) {
@@ -17,6 +18,7 @@ class SaleNotifier extends StateNotifier<List<SaleModel>> {
 
   Future<void> add(SaleModel sale) async {
     await _db.upsert('sales', sale.toMap());
+    await SyncMeta.markDirty('sale', sale.id);
     state = [sale, ...state];
   }
 
@@ -25,6 +27,7 @@ class SaleNotifier extends StateNotifier<List<SaleModel>> {
     final newPaid = (sale.amountPaid + amount).clamp(0.0, sale.totalAmount);
     final updated = sale.copyWith(amountPaid: newPaid);
     await _db.upsert('sales', updated.toMap());
+    await SyncMeta.markDirty('sale', updated.id);
     state = state.map((s) => s.id == id ? updated : s).toList();
   }
 

@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/constants/app_colors.dart';
+import '../../core/constants/poultry_constants.dart';
 import '../../core/models/egg_collection_model.dart';
+import '../../core/models/flock_model.dart';
+import '../../core/utils/responsive.dart';
 import '../../providers/egg_provider.dart';
 import '../../providers/flock_provider.dart';
 import '../kk_sheet.dart';
@@ -30,6 +34,8 @@ class _RecordEggsSheetState extends ConsumerState<RecordEggsSheet> {
 
   int get _total => (int.tryParse(_goodCtrl.text) ?? 0) + (int.tryParse(_brokenCtrl.text) ?? 0);
 
+  int _ageDays(FlockModel f) => DateTime.now().difference(f.startDate).inDays;
+
   Future<void> _save() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_flockId == null) return;
@@ -49,11 +55,13 @@ class _RecordEggsSheetState extends ConsumerState<RecordEggsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final layers = ref.watch(flockProvider)
-        .where((f) => f.birdType == 'layer' || f.birdType == 'kienyeji' || f.birdType == 'improved')
+    final layerFlocks = ref.watch(flockProvider)
+        .where((f) => f.status == 'active' && (f.birdType == 'layer' || f.birdType == 'kienyeji' || f.birdType == 'improved'))
         .toList();
+    final layers = layerFlocks.where((f) => _ageDays(f) >= minLayingAgeDays).toList();
+    final tooYoung = layerFlocks.where((f) => _ageDays(f) < minLayingAgeDays).toList();
 
-    if (_flockId == null && layers.isNotEmpty) {
+    if ((_flockId == null || layers.where((f) => f.id == _flockId).isEmpty) && layers.isNotEmpty) {
       _flockId = layers.first.id;
       _location = '${layers.first.houseName} (${layers.first.birdTypeLabel})';
     }
@@ -66,26 +74,48 @@ class _RecordEggsSheetState extends ConsumerState<RecordEggsSheet> {
         key: _formKey,
         child: Column(
           children: [
+            if (layers.isEmpty)
+              Container(
+                padding: EdgeInsets.all(context.r(14)),
+                margin: EdgeInsets.only(bottom: context.r(12)),
+                decoration: BoxDecoration(
+                  color: AppColors.amberBg,
+                  border: Border.all(color: AppColors.amberBorder),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text(
+                  tooYoung.isNotEmpty
+                      ? 'No batches old enough to lay yet. Birds must be ${minLayingAgeDays ~/ 30}+ months old '
+                          '(youngest is ${tooYoung.map(_ageDays).reduce((a, b) => a > b ? a : b)} days old).'
+                      : 'No active layer, kienyeji, or improved batches yet. Add one in Farms & Batches first.',
+                  style: TextStyle(fontSize: context.sp(12), color: AppColors.amber),
+                ),
+              ),
             KkField(
               label: 'House / Area',
-              child: DropdownButtonFormField<String>(
-                value: _flockId,
-                decoration: const InputDecoration(),
-                items: layers
-                    .map((f) => DropdownMenuItem(
-                          value: f.id,
-                          child: Text('${f.houseName} (${f.birdTypeLabel})'),
-                        ))
-                    .toList(),
-                onChanged: (v) {
-                  final f = layers.firstWhere((f) => f.id == v);
-                  setState(() {
-                    _flockId = v;
-                    _location = '${f.houseName} (${f.birdTypeLabel})';
-                  });
-                },
-                validator: (v) => v == null ? 'Select a house' : null,
-              ),
+              child: layers.isEmpty
+                  ? const InputDecorator(
+                      decoration: InputDecoration(),
+                      child: Text('No eligible batches', style: TextStyle(color: AppColors.n400)),
+                    )
+                  : DropdownButtonFormField<String>(
+                      value: _flockId,
+                      decoration: const InputDecoration(),
+                      items: layers
+                          .map((f) => DropdownMenuItem(
+                                value: f.id,
+                                child: Text('${f.houseName} (${f.birdTypeLabel})'),
+                              ))
+                          .toList(),
+                      onChanged: (v) {
+                        final f = layers.firstWhere((f) => f.id == v);
+                        setState(() {
+                          _flockId = v;
+                          _location = '${f.houseName} (${f.birdTypeLabel})';
+                        });
+                      },
+                      validator: (v) => v == null ? 'Select a house' : null,
+                    ),
             ),
             Row(
               children: [

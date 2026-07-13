@@ -35,10 +35,9 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     final notifier = ref.read(inventoryProvider.notifier);
     ref.watch(inventoryProvider);
 
-    final commercial = notifier.commercialFeeds;
-    final local = notifier.localIngredients;
-    final health = notifier.healthSupplies;
+    final feeds = notifier.feedItems;
     final equipment = notifier.equipmentItems;
+    final medications = notifier.medicationItems;
     final lowCount = notifier.lowStock.length;
 
     return Scaffold(
@@ -84,13 +83,11 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                 ),
               ),
 
-            _Section(title: 'Commercial Feeds', icon: Icons.grass_rounded, items: commercial, onDeduct: _openSheet),
-            SizedBox(height: context.r(16)),
-            _Section(title: 'Local Ingredients', icon: Icons.agriculture_rounded, items: local, onDeduct: _openSheet),
-            SizedBox(height: context.r(16)),
-            _Section(title: 'Health Supplies', icon: Icons.vaccines_rounded, items: health, onDeduct: _openSheet),
+            _Section(title: 'Feeds', icon: Icons.grass_rounded, items: feeds, onDeduct: _openSheet),
             SizedBox(height: context.r(16)),
             _Section(title: 'Equipment', icon: Icons.build_rounded, items: equipment, onDeduct: _openSheet),
+            SizedBox(height: context.r(16)),
+            _Section(title: 'Medication', icon: Icons.vaccines_rounded, items: medications, onDeduct: _openSheet),
           ],
         ),
       ),

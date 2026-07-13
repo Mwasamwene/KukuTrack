@@ -117,6 +117,9 @@ class SettingsScreen extends ConsumerWidget {
           _InfoRow(icon: Icons.vaccines_rounded, label: 'Vaccine Admin Methods', value: '', onTap: () => openLookup('adminMethods', 'Admin Methods')),
           _InfoRow(icon: Icons.local_shipping_rounded, label: 'Suppliers', value: '', onTap: () => openLookup('suppliers', 'Suppliers')),
           _InfoRow(icon: Icons.straighten_rounded, label: 'Inventory Units', value: '', onTap: () => openLookup('inventoryUnits', 'Inventory Units')),
+          _InfoRow(icon: Icons.grass_rounded, label: 'Feed Items', value: '', onTap: () => openLookup('inventoryFeeds', 'Feed Items')),
+          _InfoRow(icon: Icons.build_rounded, label: 'Equipment Items', value: '', onTap: () => openLookup('inventoryEquipment', 'Equipment Items')),
+          _InfoRow(icon: Icons.vaccines_rounded, label: 'Medication Items', value: '', onTap: () => openLookup('inventoryMedications', 'Medication Items')),
           SizedBox(height: context.r(20)),
 
           // Notifications section

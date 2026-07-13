@@ -59,31 +59,50 @@ class _DeductStockSheetState extends ConsumerState<DeductStockSheet> {
       onSave: _save,
       child: Column(
         children: [
+          if (items.isEmpty)
+            Container(
+              padding: EdgeInsets.all(context.r(14)),
+              margin: EdgeInsets.only(bottom: context.r(12)),
+              decoration: BoxDecoration(
+                color: AppColors.amberBg,
+                border: Border.all(color: AppColors.amberBorder),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Text(
+                'No inventory items yet. Tap the "+" icon on the Inventory screen to add your first item.',
+                style: TextStyle(fontSize: context.sp(12), color: AppColors.amber),
+              ),
+            ),
           KkField(
             label: 'Item',
-            child: DropdownButtonFormField<String>(
-              value: _itemId,
-              decoration: const InputDecoration(),
-              isExpanded: true,
-              items: items
-                  .map((i) => DropdownMenuItem(
-                        value: i.id,
-                        child: Row(
-                          children: [
-                            Expanded(child: Text(i.name, overflow: TextOverflow.ellipsis)),
-                            Text(
-                              '${i.quantity.toStringAsFixed(i.quantity % 1 == 0 ? 0 : 1)} ${i.unit}',
-                              style: TextStyle(
-                                fontSize: context.sp(10),
-                                color: i.isOut ? AppColors.red : AppColors.n400,
+            child: items.isEmpty
+                ? const InputDecorator(
+                    decoration: InputDecoration(),
+                    child: Text('No items available', style: TextStyle(color: AppColors.n400)),
+                  )
+                : DropdownButtonFormField<String>(
+                    value: _itemId,
+                    decoration: const InputDecoration(),
+                    isExpanded: true,
+                    items: items
+                        .map((i) => DropdownMenuItem(
+                              value: i.id,
+                              child: Row(
+                                children: [
+                                  Expanded(child: Text(i.name, overflow: TextOverflow.ellipsis)),
+                                  Text(
+                                    '${i.quantity.toStringAsFixed(i.quantity % 1 == 0 ? 0 : 1)} ${i.unit}',
+                                    style: TextStyle(
+                                      fontSize: context.sp(10),
+                                      color: i.isOut ? AppColors.red : AppColors.n400,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                          ],
-                        ),
-                      ))
-                  .toList(),
-              onChanged: (v) => setState(() => _itemId = v),
-            ),
+                            ))
+                        .toList(),
+                    onChanged: (v) => setState(() => _itemId = v),
+                  ),
           ),
 
           KkField(

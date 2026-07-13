@@ -16,6 +16,7 @@ class RecordFeedSheet extends ConsumerStatefulWidget {
 }
 
 class _RecordFeedSheetState extends ConsumerState<RecordFeedSheet> {
+  final _formKey = GlobalKey<FormState>();
   String? _itemId;
   String? _flockId;
   final _amountCtrl = TextEditingController();
@@ -38,6 +39,7 @@ class _RecordFeedSheetState extends ConsumerState<RecordFeedSheet> {
   }
 
   Future<void> _save() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_itemId == null || _flockId == null) return;
     final amount = double.tryParse(_amountCtrl.text) ?? 0;
     if (amount <= 0) return;
@@ -67,9 +69,7 @@ class _RecordFeedSheetState extends ConsumerState<RecordFeedSheet> {
   @override
   Widget build(BuildContext context) {
     final inventory = ref.watch(inventoryProvider);
-    final feedItems = inventory
-        .where((i) => i.category == 'commercial_feed' || i.category == 'local_ingredient')
-        .toList();
+    final feedItems = inventory.where((i) => i.category == 'feed').toList();
     final flocks = ref.watch(flockProvider).where((f) => f.status == 'active').toList();
 
     if (_itemId == null && feedItems.isNotEmpty) {
@@ -87,7 +87,9 @@ class _RecordFeedSheetState extends ConsumerState<RecordFeedSheet> {
       title: 'Record Feed Usage',
       saveLabel: 'Save & Deduct Stock',
       onSave: _save,
-      child: Column(
+      child: Form(
+        key: _formKey,
+        child: Column(
         children: [
           if (feedItems.isEmpty)
             Container(
@@ -164,6 +166,18 @@ class _RecordFeedSheetState extends ConsumerState<RecordFeedSheet> {
                   color: selectedItem?.isOut == true ? AppColors.red : AppColors.n400,
                 ),
               ),
+              onChanged: (_) => setState(() {}),
+              validator: (v) {
+                final val = double.tryParse(v ?? '') ?? 0;
+                if (val <= 0) return 'Required';
+                if (selectedItem == null) return null;
+                if (val > selectedItem.quantity) {
+                  return selectedItem.isOut
+                      ? 'No stock available'
+                      : 'Only ${selectedItem.quantity.toStringAsFixed(selectedItem.quantity % 1 == 0 ? 0 : 1)} ${selectedItem.unit} available';
+                }
+                return null;
+              },
             ),
           ),
 
@@ -189,6 +203,7 @@ class _RecordFeedSheetState extends ConsumerState<RecordFeedSheet> {
           ),
           const SizedBox(height: 8),
         ],
+        ),
       ),
     );
   }

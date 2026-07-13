@@ -1,7 +1,7 @@
 class InventoryItemModel {
   final String id;
   final String name;
-  final String category; // commercial_feed | local_ingredient | health
+  final String category; // feed | equipment | medication
   final double quantity;
   final String unit; // kg | litres | doses | bags
   final double threshold;
@@ -26,6 +26,13 @@ class InventoryItemModel {
   bool get isLow => quantity > 0 && quantity <= threshold;
   bool get isCritical => quantity <= threshold * 0.5;
   bool get isOut => quantity <= 0;
+
+  String get expenditureCategoryLabel => switch (category) {
+        'feed' => 'Feed',
+        'equipment' => 'Equipment',
+        'medication' => 'Medication',
+        _ => 'Other',
+      };
 
   int get daysRemaining {
     if (dailyUsage <= 0) return -1;
@@ -60,7 +67,7 @@ class InventoryItemModel {
   factory InventoryItemModel.fromMap(Map m) => InventoryItemModel(
         id: (m['id'] ?? '').toString(),
         name: (m['name'] ?? '').toString(),
-        category: (m['category'] ?? 'commercial_feed').toString(),
+        category: (m['category'] ?? 'feed').toString(),
         quantity: double.tryParse(m['quantity'].toString()) ?? 0,
         unit: (m['unit'] ?? 'kg').toString(),
         threshold: double.tryParse(m['threshold'].toString()) ?? 0,

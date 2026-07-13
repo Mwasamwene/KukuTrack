@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/models/expenditure_model.dart';
 import '../../core/models/inventory_item_model.dart';
+import '../../providers/expenditure_provider.dart';
 import '../../providers/inventory_provider.dart';
 import '../../providers/lookups_provider.dart';
 import '../kk_sheet.dart';
+
+const _kCustomName = '__custom__';
 
 class NewInventoryItemSheet extends ConsumerStatefulWidget {
   const NewInventoryItemSheet({super.key});
@@ -13,25 +17,31 @@ class NewInventoryItemSheet extends ConsumerStatefulWidget {
 }
 
 class _NewInventoryItemSheetState extends ConsumerState<NewInventoryItemSheet> {
-  String _category = 'commercial_feed';
+  String _category = 'feed';
   String _unit = 'kg';
   String _supplier = 'Other';
-  final _nameCtrl = TextEditingController();
+  String _nameSelection = _kCustomName;
+  final _customNameCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController();
   final _thresholdCtrl = TextEditingController();
   final _usageCtrl = TextEditingController();
   final _priceCtrl = TextEditingController();
 
   static const _categories = [
-    ('commercial_feed', 'Commercial Feed'),
-    ('local_ingredient', 'Local Ingredient'),
-    ('health', 'Health Supply'),
+    ('feed', 'Feed'),
     ('equipment', 'Equipment'),
+    ('medication', 'Medication'),
   ];
+
+  static const _lookupKeyByCategory = {
+    'feed': 'inventoryFeeds',
+    'equipment': 'inventoryEquipment',
+    'medication': 'inventoryMedications',
+  };
 
   @override
   void dispose() {
-    _nameCtrl.dispose();
+    _customNameCtrl.dispose();
     _qtyCtrl.dispose();
     _thresholdCtrl.dispose();
     _usageCtrl.dispose();
@@ -40,20 +50,44 @@ class _NewInventoryItemSheetState extends ConsumerState<NewInventoryItemSheet> {
   }
 
   Future<void> _save() async {
-    final name = _nameCtrl.text.trim();
+    final name = _nameSelection == _kCustomName ? _customNameCtrl.text.trim() : _nameSelection;
     if (name.isEmpty) return;
+
+    final quantity = double.tryParse(_qtyCtrl.text) ?? 0;
+    final pricePerUnit = double.tryParse(_priceCtrl.text) ?? 0;
+
     final item = InventoryItemModel(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
       name: name,
       category: _category,
-      quantity: double.tryParse(_qtyCtrl.text) ?? 0,
+      quantity: quantity,
       unit: _unit,
       threshold: double.tryParse(_thresholdCtrl.text) ?? 0,
       dailyUsage: double.tryParse(_usageCtrl.text) ?? 0,
-      pricePerUnit: double.tryParse(_priceCtrl.text) ?? 0,
+      pricePerUnit: pricePerUnit,
       supplier: _supplier,
     );
     await ref.read(inventoryProvider.notifier).add(item);
+
+    // Remember ad-hoc item names so they're available next time (editable in Settings).
+    if (_nameSelection == _kCustomName) {
+      await ref.read(lookupsProvider.notifier).addItem(_lookupKeyByCategory[_category]!, name);
+    }
+
+    // Record the purchase cost so the backend can compute profit/loss.
+    if (quantity > 0 && pricePerUnit > 0) {
+      await ref.read(expenditureProvider.notifier).add(ExpenditureModel(
+            id: '${item.id}_purchase',
+            category: item.expenditureCategoryLabel,
+            description: '$name — ${quantity.toStringAsFixed(quantity % 1 == 0 ? 0 : 1)} $_unit (initial stock)',
+            amount: pricePerUnit * quantity,
+            quantity: quantity,
+            date: DateTime.now(),
+            itemId: item.id,
+            itemName: name,
+          ));
+    }
+
     if (mounted) Navigator.pop(context);
   }
 
@@ -61,8 +95,12 @@ class _NewInventoryItemSheetState extends ConsumerState<NewInventoryItemSheet> {
   Widget build(BuildContext context) {
     final units = ref.watch(lookupsProvider)['inventoryUnits'] ?? ['kg'];
     final suppliers = ref.watch(lookupsProvider)['suppliers'] ?? ['Other'];
+    final itemNames = ref.watch(lookupsProvider)[_lookupKeyByCategory[_category]] ?? [];
     if (!units.contains(_unit)) _unit = units.first;
     if (!suppliers.contains(_supplier)) _supplier = suppliers.first;
+    if (_nameSelection != _kCustomName && !itemNames.contains(_nameSelection)) {
+      _nameSelection = itemNames.isNotEmpty ? itemNames.first : _kCustomName;
+    }
 
     return KkSheet(
       title: 'New Inventory Item',
@@ -79,16 +117,37 @@ class _NewInventoryItemSheetState extends ConsumerState<NewInventoryItemSheet> {
               items: _categories
                   .map((c) => DropdownMenuItem(value: c.$1, child: Text(c.$2)))
                   .toList(),
-              onChanged: (v) => setState(() => _category = v ?? _category),
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() {
+                  _category = v;
+                  final names = ref.read(lookupsProvider)[_lookupKeyByCategory[_category]] ?? [];
+                  _nameSelection = names.isNotEmpty ? names.first : _kCustomName;
+                });
+              },
             ),
           ),
           KkField(
             label: 'Item Name',
-            child: TextFormField(
-              controller: _nameCtrl,
-              decoration: const InputDecoration(hintText: 'e.g. Drinker, Spray Pump, Coccidiostat'),
+            child: DropdownButtonFormField<String>(
+              value: _nameSelection,
+              decoration: const InputDecoration(),
+              isExpanded: true,
+              items: [
+                ...itemNames.map((n) => DropdownMenuItem(value: n, child: Text(n, overflow: TextOverflow.ellipsis))),
+                const DropdownMenuItem(value: _kCustomName, child: Text('+ Add new item...')),
+              ],
+              onChanged: (v) => setState(() => _nameSelection = v ?? _kCustomName),
             ),
           ),
+          if (_nameSelection == _kCustomName)
+            KkField(
+              label: 'New Item Name',
+              child: TextFormField(
+                controller: _customNameCtrl,
+                decoration: const InputDecoration(hintText: 'e.g. Drinker, Spray Pump, Coccidiostat'),
+              ),
+            ),
           Row(
             children: [
               Expanded(

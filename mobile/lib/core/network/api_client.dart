@@ -25,14 +25,12 @@ Future<Map<String, String>> _headers({bool auth = true}) async {
 List<dynamic> _extractList(dynamic body) {
   if (body is List) return body;
   if (body is Map) {
-    if (body['data'] is List) return body['data'] as List;
-    if (body['flocks'] is List) return body['flocks'] as List;
-    if (body['sales'] is List) return body['sales'] as List;
-    if (body['items'] is List) return body['items'] as List;
-    if (body['tasks'] is List) return body['tasks'] as List;
-    if (body['records'] is List) return body['records'] as List;
-    if (body['eggs'] is List) return body['eggs'] as List;
-    if (body['events'] is List) return body['events'] as List;
+    for (final key in [
+      'data', 'farms', 'flocks', 'sales', 'items', 'tasks', 'records',
+      'collections', 'logs', 'activities', 'eggs', 'events',
+    ]) {
+      if (body[key] is List) return body[key] as List;
+    }
   }
   return [];
 }
@@ -83,10 +81,26 @@ Future<Map<String, dynamic>?> apiPut(String path, Map<String, dynamic> body) asy
   }
 }
 
+Future<Map<String, dynamic>?> apiPatch(String path, Map<String, dynamic> body) async {
+  try {
+    final res = await http
+        .patch(Uri.parse('$apiBaseUrl$path'),
+            headers: await _headers(), body: jsonEncode(body))
+        .timeout(_timeout);
+    if (res.statusCode == 200) {
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map<String, dynamic>) return decoded;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
 Future<bool> apiCheckHealth() async {
   try {
     final res = await http
-        .get(Uri.parse('${apiBaseUrl.replaceAll('/api', '')}/api/health'))
+        .get(Uri.parse('${apiBaseUrl.replaceAll('/api', '')}/api/ping'))
         .timeout(const Duration(seconds: 5));
     return res.statusCode == 200;
   } catch (_) {

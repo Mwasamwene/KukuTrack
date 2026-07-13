@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/database/app_database.dart';
 import '../core/models/flock_model.dart';
+import '../core/services/sync_service.dart';
 
 class FlockNotifier extends StateNotifier<List<FlockModel>> {
   FlockNotifier() : super([]) {
@@ -16,11 +17,13 @@ class FlockNotifier extends StateNotifier<List<FlockModel>> {
 
   Future<void> add(FlockModel flock) async {
     await _db.upsert('flocks', flock.toMap());
+    await SyncMeta.markDirty('flock', flock.id);
     state = [...state, flock];
   }
 
   Future<void> update(FlockModel flock) async {
     await _db.upsert('flocks', flock.toMap());
+    await SyncMeta.markDirty('flock', flock.id);
     state = state.map((f) => f.id == flock.id ? flock : f).toList();
   }
 

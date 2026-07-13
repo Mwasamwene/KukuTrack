@@ -13,6 +13,10 @@ class SaleModel {
   final DateTime saleDate;
   final DateTime? dueDate;
   final String? notes;
+  /// How much of [amountPaid] has already been pushed to the backend via
+  /// `PATCH /sales/:id/pay`. Lets sync push only the unsynced delta instead
+  /// of double-counting payments recorded across multiple sync cycles.
+  final double syncedAmountPaid;
 
   const SaleModel({
     required this.id,
@@ -29,6 +33,7 @@ class SaleModel {
     required this.saleDate,
     this.dueDate,
     this.notes,
+    this.syncedAmountPaid = 0,
   });
 
   bool get isPaid => !isCredit || amountPaid >= totalAmount;
@@ -64,6 +69,7 @@ class SaleModel {
     DateTime? saleDate,
     DateTime? dueDate,
     String? notes,
+    double? syncedAmountPaid,
   }) =>
       SaleModel(
         id: id ?? this.id,
@@ -80,6 +86,7 @@ class SaleModel {
         saleDate: saleDate ?? this.saleDate,
         dueDate: dueDate ?? this.dueDate,
         notes: notes ?? this.notes,
+        syncedAmountPaid: syncedAmountPaid ?? this.syncedAmountPaid,
       );
 
   factory SaleModel.fromMap(Map m) => SaleModel(
@@ -97,6 +104,7 @@ class SaleModel {
         saleDate: DateTime.tryParse(m['saleDate']?.toString() ?? '') ?? DateTime.now(),
         dueDate: m['dueDate'] != null ? DateTime.tryParse(m['dueDate'].toString()) : null,
         notes: m['notes']?.toString(),
+        syncedAmountPaid: double.tryParse(m['syncedAmountPaid']?.toString() ?? '') ?? 0,
       );
 
   Map<String, dynamic> toMap() => {
@@ -114,5 +122,6 @@ class SaleModel {
         'saleDate': saleDate.toIso8601String(),
         if (dueDate != null) 'dueDate': dueDate!.toIso8601String(),
         if (notes != null) 'notes': notes,
+        'syncedAmountPaid': syncedAmountPaid,
       };
 }

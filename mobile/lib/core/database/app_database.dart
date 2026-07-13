@@ -18,7 +18,7 @@ class AppDatabase {
 
   Future<Database> _open() async {
     final path = join(await getDatabasesPath(), 'kukutrack.db');
-    return openDatabase(path, version: 4, onCreate: _onCreate, onUpgrade: _onUpgrade);
+    return openDatabase(path, version: 7, onCreate: _onCreate, onUpgrade: _onUpgrade);
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -33,6 +33,21 @@ class AppDatabase {
     }
     if (oldVersion < 4) {
       await db.execute('ALTER TABLE sales ADD COLUMN buyerPhone TEXT');
+    }
+    if (oldVersion < 5) {
+      await db.execute('''CREATE TABLE IF NOT EXISTS expenditures (
+        id TEXT PRIMARY KEY, category TEXT NOT NULL, description TEXT NOT NULL,
+        amount REAL NOT NULL, date TEXT NOT NULL, itemId TEXT, itemName TEXT, notes TEXT)''');
+      // Consolidate inventory categories: commercial_feed/local_ingredient -> feed, health -> medication
+      await db.execute(
+          "UPDATE inventory SET category = 'feed' WHERE category IN ('commercial_feed', 'local_ingredient')");
+      await db.execute("UPDATE inventory SET category = 'medication' WHERE category = 'health'");
+    }
+    if (oldVersion < 6) {
+      await db.execute('ALTER TABLE expenditures ADD COLUMN quantity REAL NOT NULL DEFAULT 0');
+    }
+    if (oldVersion < 7) {
+      await db.execute('ALTER TABLE sales ADD COLUMN syncedAmountPaid REAL NOT NULL DEFAULT 0');
     }
   }
 
@@ -59,7 +74,7 @@ class AppDatabase {
       totalAmount REAL NOT NULL, buyerName TEXT NOT NULL, buyerPhone TEXT,
       isCredit INTEGER NOT NULL DEFAULT 0, paymentMethod TEXT NOT NULL,
       amountPaid REAL NOT NULL, saleDate TEXT NOT NULL,
-      dueDate TEXT, notes TEXT)''');
+      dueDate TEXT, notes TEXT, syncedAmountPaid REAL NOT NULL DEFAULT 0)''');
 
     await db.execute('''CREATE TABLE feed_logs (
       id TEXT PRIMARY KEY, feedType TEXT NOT NULL, flockId TEXT NOT NULL,
@@ -114,6 +129,11 @@ class AppDatabase {
       id TEXT PRIMARY KEY, birdType TEXT NOT NULL, name TEXT NOT NULL,
       period TEXT NOT NULL, time TEXT NOT NULL,
       minAgeDays INTEGER NOT NULL DEFAULT 0)''');
+
+    await db.execute('''CREATE TABLE expenditures (
+      id TEXT PRIMARY KEY, category TEXT NOT NULL, description TEXT NOT NULL,
+      amount REAL NOT NULL, quantity REAL NOT NULL DEFAULT 0, date TEXT NOT NULL,
+      itemId TEXT, itemName TEXT, notes TEXT)''');
   }
 
   // ─── Generic helpers ───────────────────────────────────────────────────────

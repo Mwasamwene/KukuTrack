@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/database/app_database.dart';
 import '../core/models/weight_record_model.dart';
+import '../core/services/sync_service.dart';
 
 class WeightNotifier extends StateNotifier<List<WeightRecordModel>> {
   WeightNotifier() : super([]) {
@@ -16,6 +17,7 @@ class WeightNotifier extends StateNotifier<List<WeightRecordModel>> {
 
   Future<void> add(WeightRecordModel record) async {
     await _db.upsert('weights', record.toMap());
+    await SyncMeta.markDirty('weight', record.id);
     state = [...state, record];
   }
 

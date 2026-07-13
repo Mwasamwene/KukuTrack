@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/constants/poultry_constants.dart';
 import '../../core/models/sale_model.dart';
+import '../../core/utils/responsive.dart';
+import '../../providers/egg_provider.dart';
+import '../../providers/flock_provider.dart';
 import '../../providers/lookups_provider.dart';
 import '../../providers/sale_provider.dart';
 import '../kk_sheet.dart';
@@ -63,6 +67,21 @@ class _RecordSaleSheetState extends ConsumerState<RecordSaleSheet> {
       default: return _product.toLowerCase();
     }
   }
+
+  /// Raw eggs collected minus raw eggs already sold (trays × [eggsPerTray]).
+  int get _availableEggs {
+    final collected = ref.watch(eggProvider).fold<int>(0, (sum, e) => sum + e.goodEggs);
+    final sold = ref
+        .watch(saleProvider)
+        .where((s) => s.productType == 'eggs')
+        .fold<double>(0, (sum, s) => sum + s.quantity * eggsPerTray);
+    return (collected - sold).clamp(0, double.infinity).floor();
+  }
+
+  int get _availableBirds => ref
+      .watch(flockProvider)
+      .where((f) => f.status == 'active')
+      .fold<int>(0, (sum, f) => sum + f.currentCount);
 
   double get _total {
     final qty = double.tryParse(_qtyCtrl.text) ?? 0;
@@ -182,6 +201,36 @@ class _RecordSaleSheetState extends ConsumerState<RecordSaleSheet> {
                 }).toList(),
               ),
             ),
+            if (_product == 'Eggs' && _availableEggs < eggsPerTray)
+              Container(
+                padding: EdgeInsets.all(context.r(14)),
+                margin: EdgeInsets.only(bottom: context.r(12)),
+                decoration: BoxDecoration(
+                  color: AppColors.amberBg,
+                  border: Border.all(color: AppColors.amberBorder),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text(
+                  _availableEggs == 0
+                      ? 'No eggs collected yet. Record an egg collection first.'
+                      : 'Only $_availableEggs eggs collected — not enough for a full tray.',
+                  style: TextStyle(fontSize: context.sp(12), color: AppColors.amber),
+                ),
+              ),
+            if ((_product == 'Live chicken' || _product == 'Meat') && _availableBirds <= 0)
+              Container(
+                padding: EdgeInsets.all(context.r(14)),
+                margin: EdgeInsets.only(bottom: context.r(12)),
+                decoration: BoxDecoration(
+                  color: AppColors.amberBg,
+                  border: Border.all(color: AppColors.amberBorder),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text(
+                  'No birds available. Add an active batch first.',
+                  style: TextStyle(fontSize: context.sp(12), color: AppColors.amber),
+                ),
+              ),
             Row(
               children: [
                 Expanded(
@@ -194,7 +243,18 @@ class _RecordSaleSheetState extends ConsumerState<RecordSaleSheet> {
                       onChanged: (_) { setState(() {}); _updateAmount(); },
                       validator: (v) {
                         if (v == null || v.trim().isEmpty) return 'Required';
-                        if ((double.tryParse(v) ?? 0) <= 0) return 'Must be > 0';
+                        final val = double.tryParse(v) ?? 0;
+                        if (val <= 0) return 'Must be > 0';
+                        if (_product == 'Eggs') {
+                          final availableTrays = _availableEggs / eggsPerTray;
+                          if (availableTrays < 1) return 'No eggs available to sell';
+                          if (val > availableTrays) return 'Only ${availableTrays.floor()} trays available';
+                        } else if (_product == 'Live chicken') {
+                          if (_availableBirds <= 0) return 'No birds available to sell';
+                          if (val > _availableBirds) return 'Only $_availableBirds birds available';
+                        } else if (_product == 'Meat' && _availableBirds <= 0) {
+                          return 'No birds available to sell';
+                        }
                         return null;
                       },
                     ),

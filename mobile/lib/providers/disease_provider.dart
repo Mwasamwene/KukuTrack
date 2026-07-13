@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/database/app_database.dart';
 import '../core/models/disease_model.dart';
+import '../core/services/sync_service.dart';
 
 class DiseaseNotifier extends StateNotifier<List<DiseaseModel>> {
   DiseaseNotifier() : super([]) {
@@ -17,6 +18,7 @@ class DiseaseNotifier extends StateNotifier<List<DiseaseModel>> {
 
   Future<void> add(DiseaseModel d) async {
     await _db.upsert('diseases', d.toMap());
+    await SyncMeta.markDirty('disease', d.id);
     state = [...state, d]..sort((a, b) => b.date.compareTo(a.date));
   }
 

@@ -1,8 +1,15 @@
 import '../database/app_database.dart';
+import '../models/farm_model.dart';
 import '../models/flock_model.dart';
+import '../models/task_model.dart';
+import '../models/feed_log_model.dart';
+import '../models/egg_collection_model.dart';
+import '../models/mortality_model.dart';
 import '../models/sale_model.dart';
 import '../models/inventory_item_model.dart';
-import '../models/mortality_model.dart';
+import '../models/health_event_model.dart';
+import '../models/weight_record_model.dart';
+import '../models/expenditure_model.dart';
 import '../models/disease_model.dart';
 import '../network/api_client.dart';
 
@@ -70,21 +77,135 @@ class SyncResult {
 }
 
 // ─── Main Sync Service ──────────────────────────────────────────────────────
+//
+// Talks to e:\KukuTrack\backend (src/index.js) — NOT the old E:\Backend.
+// That backend uses: integer IDs (returned as `id`, not `_id`), resource-named
+// response envelopes (e.g. `{flocks: [...]}`, `{flock: {...}}`), and a
+// multi-farm model where almost every entity requires a `farmId` and most
+// accept an optional `flockId`. See KUKUTRACK_PROJECT_SUMMARY.md for the
+// full contract notes.
 
 class SyncService {
   final _db = AppDatabase.instance;
 
   Future<SyncResult> syncAll() async {
+    // Farms and flocks must sync first — everything else needs their server IDs.
+    final farms = await _syncFarms();
     final flocks = await _syncFlocks();
+    final tasks = await _syncTasks();
+    final feed = await _syncFeedLogs();
+    final eggs = await _syncEggs();
+    final mortality = await _syncMortality();
     final sales = await _syncSales();
     final inventory = await _syncInventory();
-    final mortality = await _syncMortality();
+    final health = await _syncHealthEvents();
+    final weights = await _syncWeights();
     final diseases = await _syncDiseases();
+    final stockActivities = await _syncStockActivities();
 
-    return flocks + sales + inventory + mortality + diseases;
+    return farms +
+        flocks +
+        tasks +
+        feed +
+        eggs +
+        mortality +
+        sales +
+        inventory +
+        health +
+        weights +
+        diseases +
+        stockActivities;
   }
 
-  // ─── Flocks ──────────────────────────────────────────────────────────────
+  // ─── Foreign-key resolution helpers ────────────────────────────────────
+
+  Future<int?> _farmServerId(String localFarmId) async {
+    final sid = await SyncMeta.getServerId('farm', localFarmId);
+    return sid != null ? int.tryParse(sid) : null;
+  }
+
+  /// Fallback for entities that don't track a farm locally (tasks, sales,
+  /// inventory) — uses the first synced farm. Fine for the common single-farm
+  /// case; multi-farm users would need real farm tracking on these models.
+  Future<int?> _defaultFarmServerId() async {
+    final rows = await _db.getAll('farms');
+    for (final row in rows) {
+      final sid = await _farmServerId(row['id'].toString());
+      if (sid != null) return sid;
+    }
+    return null;
+  }
+
+  Future<int?> _flockServerId(String localFlockId) async {
+    final sid = await SyncMeta.getServerId('flock', localFlockId);
+    return sid != null ? int.tryParse(sid) : null;
+  }
+
+  /// Resolves the server farmId that owns a given local flock.
+  Future<int?> _farmServerIdForFlock(String localFlockId) async {
+    final rows = await _db.getAll('flocks');
+    final match = rows.where((r) => r['id'].toString() == localFlockId);
+    if (match.isEmpty) return null;
+    return _farmServerId(match.first['farmId'].toString());
+  }
+
+  Map<String, dynamic>? _unwrap(Map<String, dynamic>? res, String key) {
+    if (res == null) return null;
+    final v = res[key];
+    if (v is Map) return Map<String, dynamic>.from(v);
+    return res;
+  }
+
+  // ─── Farms ──────────────────────────────────────────────────────────────
+
+  Future<SyncResult> _syncFarms() async {
+    int pushed = 0, pulled = 0, failed = 0;
+    final errors = <String>[];
+
+    final rows = await _db.getAll('farms');
+    for (final v in rows) {
+      final f = FarmModel.fromMap(v);
+      if (!await SyncMeta.isDirty('farm', f.id)) continue;
+      final payload = {'name': f.name, 'location': f.location, 'phone': f.phone};
+
+      final serverId = await SyncMeta.getServerId('farm', f.id);
+      final res = serverId != null
+          ? await apiPut('/farms/$serverId', payload)
+          : await apiPost('/farms', payload);
+      final farm = _unwrap(res, 'farm');
+
+      if (farm != null && farm['id'] != null) {
+        await SyncMeta.markSynced('farm', f.id, serverId: farm['id'].toString());
+        pushed++;
+      } else {
+        failed++;
+        errors.add('Failed to push farm ${f.name}');
+      }
+    }
+
+    final serverFarms = await apiGetList('/farms');
+    if (serverFarms != null) {
+      for (final sf in serverFarms) {
+        final serverId = sf['id']?.toString();
+        if (serverId == null) continue;
+        final localId = await SyncMeta.findLocalId('farm', serverId);
+        final farm = FarmModel(
+          id: localId ?? 'srv_$serverId',
+          name: sf['name']?.toString() ?? '',
+          location: sf['location']?.toString() ?? '',
+          phone: sf['phone']?.toString() ?? '',
+          ownerId: sf['ownerId']?.toString() ?? '',
+        );
+        await _db.upsert('farms', farm.toMap());
+        await SyncMeta.markSynced('farm', farm.id, serverId: serverId);
+        pulled++;
+      }
+    }
+
+    return SyncResult(pushed: pushed, pulled: pulled, failed: failed, errors: errors);
+  }
+
+  // ─── Flocks ─────────────────────────────────────────────────────────────
 
   Future<SyncResult> _syncFlocks() async {
     int pushed = 0, pulled = 0, failed = 0;
@@ -94,29 +215,28 @@ class SyncService {
     for (final v in rows) {
       final f = FlockModel.fromMap(v);
       if (!await SyncMeta.isDirty('flock', f.id)) continue;
+      final farmServerId = await _farmServerId(f.farmId);
+      if (farmServerId == null) continue; // farm not synced yet — retry next pass
+
       final payload = {
-        'name': '${f.batchNumber} · ${f.houseName}',
-        'flockType': f.birdType,
-        'dateStocked': f.startDate.toIso8601String(),
+        'farmId': farmServerId,
+        'birdType': f.birdType,
         'initialCount': f.initialCount,
         'currentCount': f.currentCount,
-        'shedLocation': f.houseName,
-        'source': f.farmName,
-        'isActive': f.status == 'active',
+        'houseName': f.houseName,
+        'startDate': f.startDate.toIso8601String(),
+        'status': f.status,
         if (f.notes != null) 'notes': f.notes,
       };
 
       final serverId = await SyncMeta.getServerId('flock', f.id);
-      Map<String, dynamic>? res;
-      if (serverId != null) {
-        res = await apiPut('/flocks/$serverId', payload);
-      } else {
-        res = await apiPost('/flocks', payload);
-      }
+      final res = serverId != null
+          ? await apiPut('/flocks/$serverId', payload)
+          : await apiPost('/flocks', payload);
+      final flock = _unwrap(res, 'flock');
 
-      if (res != null) {
-        final sid = (res['_id'] ?? res['id'])?.toString();
-        await SyncMeta.markSynced('flock', f.id, serverId: sid);
+      if (flock != null && flock['id'] != null) {
+        await SyncMeta.markSynced('flock', f.id, serverId: flock['id'].toString());
         pushed++;
       } else {
         failed++;
@@ -127,20 +247,24 @@ class SyncService {
     final serverFlocks = await apiGetList('/flocks');
     if (serverFlocks != null) {
       for (final sf in serverFlocks) {
-        final serverId = (sf['_id'] ?? sf['id'])?.toString();
+        final serverId = sf['id']?.toString();
         if (serverId == null) continue;
+        final serverFarmId = (sf['farmId'] ?? (sf['farm'] is Map ? sf['farm']['id'] : null))?.toString();
+        final localFarmId = serverFarmId != null ? await SyncMeta.findLocalId('farm', serverFarmId) : null;
+        if (localFarmId == null) { pulled++; continue; } // unknown farm locally — skip to avoid orphans
+
         final localId = await SyncMeta.findLocalId('flock', serverId);
         final flock = FlockModel(
           id: localId ?? 'srv_$serverId',
-          farmId: 'server',
-          farmName: sf['source']?.toString() ?? '',
-          batchNumber: sf['name']?.toString() ?? serverId,
-          houseName: sf['shedLocation']?.toString() ?? '',
-          birdType: sf['flockType']?.toString() ?? 'broiler',
+          farmId: localFarmId,
+          farmName: sf['farm'] is Map ? (sf['farm']['name']?.toString() ?? '') : '',
+          batchNumber: sf['batchNumber']?.toString() ?? serverId,
+          houseName: sf['houseName']?.toString() ?? '',
+          birdType: sf['birdType']?.toString() ?? 'broiler',
           initialCount: (sf['initialCount'] as num?)?.toInt() ?? 0,
           currentCount: (sf['currentCount'] as num?)?.toInt() ?? 0,
-          startDate: DateTime.tryParse(sf['dateStocked']?.toString() ?? '') ?? DateTime.now(),
-          status: sf['isActive'] == true ? 'active' : 'completed',
+          startDate: DateTime.tryParse(sf['startDate']?.toString() ?? '') ?? DateTime.now(),
+          status: sf['status']?.toString() ?? 'active',
           notes: sf['notes']?.toString(),
         );
         await _db.upsert('flocks', flock.toMap());
@@ -152,7 +276,276 @@ class SyncService {
     return SyncResult(pushed: pushed, pulled: pulled, failed: failed, errors: errors);
   }
 
+  // ─── Tasks ──────────────────────────────────────────────────────────────
+
+  Future<SyncResult> _syncTasks() async {
+    int pushed = 0, pulled = 0, failed = 0;
+    final errors = <String>[];
+
+    final rows = await _db.getAll('tasks');
+    for (final v in rows) {
+      final t = TaskModel.fromMap(v);
+      if (!await SyncMeta.isDirty('task', t.id)) continue;
+      final farmServerId = await _defaultFarmServerId();
+      if (farmServerId == null) continue;
+
+      final payload = {
+        'farmId': farmServerId,
+        'name': t.name,
+        'birdType': t.birdType,
+        'timeOfDay': t.period,
+        'scheduledTime': t.time,
+        'date': t.date.toIso8601String(),
+        'done': t.isDone,
+        'overdue': t.isOverdue,
+      };
+
+      final serverId = await SyncMeta.getServerId('task', t.id);
+      final res = serverId != null
+          ? await apiPut('/tasks/$serverId', payload)
+          : await apiPost('/tasks', payload);
+      final task = _unwrap(res, 'task');
+
+      if (task != null && task['id'] != null) {
+        await SyncMeta.markSynced('task', t.id, serverId: task['id'].toString());
+        pushed++;
+      } else {
+        failed++;
+        errors.add('Failed to push task ${t.name}');
+      }
+    }
+
+    final serverTasks = await apiGetList('/tasks');
+    if (serverTasks != null) {
+      for (final st in serverTasks) {
+        final serverId = st['id']?.toString();
+        if (serverId == null) continue;
+        if (await SyncMeta.findLocalId('task', serverId) != null) { pulled++; continue; }
+        final birdType = st['birdType']?.toString() ?? 'all';
+        final task = TaskModel(
+          id: 'srv_$serverId',
+          name: st['name']?.toString() ?? '',
+          birdType: birdType,
+          badgeLabel: birdType[0].toUpperCase() + birdType.substring(1),
+          period: st['timeOfDay']?.toString() ?? 'morning',
+          time: st['scheduledTime']?.toString() ?? '',
+          isDone: st['done'] == true,
+          isOverdue: st['overdue'] == true,
+          date: DateTime.tryParse(st['date']?.toString() ?? '') ?? DateTime.now(),
+        );
+        await _db.upsert('tasks', task.toMap());
+        await SyncMeta.markSynced('task', task.id, serverId: serverId);
+        pulled++;
+      }
+    }
+
+    return SyncResult(pushed: pushed, pulled: pulled, failed: failed, errors: errors);
+  }
+
+  // ─── Feed Logs ──────────────────────────────────────────────────────────
+
+  Future<SyncResult> _syncFeedLogs() async {
+    int pushed = 0, pulled = 0, failed = 0;
+    final errors = <String>[];
+
+    final rows = await _db.getAll('feed_logs');
+    for (final v in rows) {
+      final l = FeedLogModel.fromMap(v);
+      if (!await SyncMeta.isDirty('feedLog', l.id)) continue;
+      final farmServerId = await _farmServerIdForFlock(l.flockId);
+      if (farmServerId == null) continue;
+      final flockServerId = await _flockServerId(l.flockId);
+
+      final payload = {
+        'farmId': farmServerId,
+        if (flockServerId != null) 'flockId': flockServerId,
+        'feedType': l.feedType,
+        'amountKg': l.amountKg,
+        'date': l.date.toIso8601String(),
+      };
+
+      final serverId = await SyncMeta.getServerId('feedLog', l.id);
+      final res = serverId != null
+          ? await apiPut('/feed/$serverId', payload)
+          : await apiPost('/feed', payload);
+      final log = _unwrap(res, 'log');
+
+      if (log != null && log['id'] != null) {
+        await SyncMeta.markSynced('feedLog', l.id, serverId: log['id'].toString());
+        pushed++;
+      } else {
+        failed++;
+        errors.add('Failed to push feed log ${l.id}');
+      }
+    }
+
+    final serverLogs = await apiGetList('/feed');
+    if (serverLogs != null) {
+      for (final sl in serverLogs) {
+        final serverId = sl['id']?.toString();
+        if (serverId == null) continue;
+        if (await SyncMeta.findLocalId('feedLog', serverId) != null) { pulled++; continue; }
+        final serverFlockId = sl['flockId']?.toString();
+        final localFlockId = serverFlockId != null ? await SyncMeta.findLocalId('flock', serverFlockId) : null;
+        final flockInfo = sl['flock'] is Map ? sl['flock'] as Map : null;
+        final log = FeedLogModel(
+          id: 'srv_$serverId',
+          feedType: sl['feedType']?.toString() ?? '',
+          flockId: localFlockId ?? '',
+          flockName: flockInfo != null
+              ? '${flockInfo['batchNumber'] ?? ''} · ${flockInfo['houseName'] ?? ''}'
+              : '',
+          amountKg: (sl['amountKg'] as num?)?.toDouble() ?? 0,
+          date: DateTime.tryParse(sl['date']?.toString() ?? '') ?? DateTime.now(),
+        );
+        await _db.upsert('feed_logs', log.toMap());
+        await SyncMeta.markSynced('feedLog', log.id, serverId: serverId);
+        pulled++;
+      }
+    }
+
+    return SyncResult(pushed: pushed, pulled: pulled, failed: failed, errors: errors);
+  }
+
+  // ─── Egg Collections ────────────────────────────────────────────────────
+
+  Future<SyncResult> _syncEggs() async {
+    int pushed = 0, pulled = 0, failed = 0;
+    final errors = <String>[];
+
+    final rows = await _db.getAll('eggs');
+    for (final v in rows) {
+      final e = EggCollectionModel.fromMap(v);
+      if (!await SyncMeta.isDirty('egg', e.id)) continue;
+      final farmServerId = await _farmServerIdForFlock(e.flockId);
+      if (farmServerId == null) continue;
+      final flockServerId = await _flockServerId(e.flockId);
+
+      final payload = {
+        'farmId': farmServerId,
+        if (flockServerId != null) 'flockId': flockServerId,
+        'goodEggs': e.goodEggs,
+        'brokenEggs': e.brokenEggs,
+        'date': e.date.toIso8601String(),
+        if (e.notes != null) 'notes': e.notes,
+      };
+
+      final serverId = await SyncMeta.getServerId('egg', e.id);
+      final res = serverId != null
+          ? await apiPut('/eggs/$serverId', payload)
+          : await apiPost('/eggs', payload);
+      final record = _unwrap(res, 'record');
+
+      if (record != null && record['id'] != null) {
+        await SyncMeta.markSynced('egg', e.id, serverId: record['id'].toString());
+        pushed++;
+      } else {
+        failed++;
+        errors.add('Failed to push egg collection ${e.id}');
+      }
+    }
+
+    final serverRecords = await apiGetList('/eggs');
+    if (serverRecords != null) {
+      for (final sr in serverRecords) {
+        final serverId = sr['id']?.toString();
+        if (serverId == null) continue;
+        if (await SyncMeta.findLocalId('egg', serverId) != null) { pulled++; continue; }
+        final serverFlockId = sr['flockId']?.toString();
+        final localFlockId = serverFlockId != null ? await SyncMeta.findLocalId('flock', serverFlockId) : null;
+        final record = EggCollectionModel(
+          id: 'srv_$serverId',
+          flockId: localFlockId ?? '',
+          location: '',
+          goodEggs: (sr['goodEggs'] as num?)?.toInt() ?? 0,
+          brokenEggs: (sr['brokenEggs'] as num?)?.toInt() ?? 0,
+          date: DateTime.tryParse(sr['date']?.toString() ?? '') ?? DateTime.now(),
+          notes: sr['notes']?.toString(),
+        );
+        await _db.upsert('eggs', record.toMap());
+        await SyncMeta.markSynced('egg', record.id, serverId: serverId);
+        pulled++;
+      }
+    }
+
+    return SyncResult(pushed: pushed, pulled: pulled, failed: failed, errors: errors);
+  }
+
+  // ─── Mortality ────────────────────────────────────────────────────────────
+
+  Future<SyncResult> _syncMortality() async {
+    int pushed = 0, pulled = 0, failed = 0;
+    final errors = <String>[];
+
+    final rows = await _db.getAll('mortality');
+    for (final v in rows) {
+      final m = MortalityModel.fromMap(v);
+      if (!await SyncMeta.isDirty('mortality', m.id)) continue;
+      final farmServerId = await _farmServerIdForFlock(m.flockId);
+      if (farmServerId == null) continue;
+      final flockServerId = await _flockServerId(m.flockId);
+
+      final payload = {
+        'farmId': farmServerId,
+        if (flockServerId != null) 'flockId': flockServerId,
+        'count': m.count,
+        'cause': m.cause,
+        'date': m.date.toIso8601String(),
+        if (m.notes != null) 'notes': m.notes,
+      };
+
+      final serverId = await SyncMeta.getServerId('mortality', m.id);
+      final res = serverId != null
+          ? await apiPut('/mortality/$serverId', payload)
+          : await apiPost('/mortality', payload);
+      final record = _unwrap(res, 'record');
+
+      if (record != null && record['id'] != null) {
+        await SyncMeta.markSynced('mortality', m.id, serverId: record['id'].toString());
+        pushed++;
+      } else {
+        failed++;
+        errors.add('Failed to push mortality ${m.id}');
+      }
+    }
+
+    final serverRecords = await apiGetList('/mortality');
+    if (serverRecords != null) {
+      for (final sr in serverRecords) {
+        final serverId = sr['id']?.toString();
+        if (serverId == null) continue;
+        if (await SyncMeta.findLocalId('mortality', serverId) != null) { pulled++; continue; }
+        final serverFlockId = sr['flockId']?.toString();
+        final localFlockId = serverFlockId != null ? await SyncMeta.findLocalId('flock', serverFlockId) : null;
+        final flockInfo = sr['flock'] is Map ? sr['flock'] as Map : null;
+        final record = MortalityModel(
+          id: 'srv_$serverId',
+          count: (sr['count'] as num?)?.toInt() ?? 0,
+          flockId: localFlockId ?? '',
+          flockName: flockInfo != null
+              ? '${flockInfo['batchNumber'] ?? ''} · ${flockInfo['houseName'] ?? ''}'
+              : '',
+          cause: sr['cause']?.toString() ?? 'Unknown',
+          date: DateTime.tryParse(sr['date']?.toString() ?? '') ?? DateTime.now(),
+          notes: sr['notes']?.toString(),
+        );
+        await _db.upsert('mortality', record.toMap());
+        await SyncMeta.markSynced('mortality', record.id, serverId: serverId);
+        pulled++;
+      }
+    }
+
+    return SyncResult(pushed: pushed, pulled: pulled, failed: failed, errors: errors);
+  }
+
   // ─── Sales ────────────────────────────────────────────────────────────────
+  //
+  // The backend only accepts incremental payment updates via
+  // `PATCH /sales/:id/pay` — it adds whatever amount you send to its running
+  // total. We track `syncedAmountPaid` locally (part of SaleModel, so it
+  // survives the INSERT-OR-REPLACE upserts used elsewhere) and push only the
+  // unsynced delta each sync. `receivePayment()` re-marks the sale dirty, so
+  // top-up payments made after the initial sync are picked up here too.
 
   Future<SyncResult> _syncSales() async {
     int pushed = 0, pulled = 0, failed = 0;
@@ -162,59 +555,73 @@ class SyncService {
     for (final v in rows) {
       final s = SaleModel.fromMap(v);
       if (!await SyncMeta.isDirty('sale', s.id)) continue;
+      final farmServerId = await _defaultFarmServerId();
+      if (farmServerId == null) continue;
+
       final payload = {
-        'productType': s.productType,
-        'dateTime': s.saleDate.toIso8601String(),
-        'totalAmount': s.totalAmount,
-        'amountPaid': s.amountPaid,
-        'paymentStatus': s.isPaid ? 'paid' : (s.amountPaid > 0 ? 'partial' : 'outstanding'),
-        'paymentMethod': s.paymentMethod,
+        'farmId': farmServerId,
+        'product': s.productType,
         'quantity': s.quantity,
-        'quantityUnit': s.quantityUnit,
+        'unit': s.quantityUnit,
         'pricePerUnit': s.pricePerUnit,
-        if (s.buyerName.isNotEmpty) 'buyerName': s.buyerName,
-        if (s.notes != null) 'notes': s.notes,
+        'buyer': s.buyerName,
+        'isCredit': s.isCredit,
+        'paymentMethod': s.paymentMethod,
         if (s.dueDate != null) 'dueDate': s.dueDate!.toIso8601String(),
+        'date': s.saleDate.toIso8601String(),
+        if (s.notes != null) 'notes': s.notes,
       };
 
-      final serverId = await SyncMeta.getServerId('sale', s.id);
-      Map<String, dynamic>? res;
-      if (serverId != null) {
-        res = await apiPut('/sales/$serverId', payload);
-      } else {
-        res = await apiPost('/sales', payload);
-      }
+      final existingServerId = await SyncMeta.getServerId('sale', s.id);
+      final res = existingServerId != null
+          ? await apiPut('/sales/$existingServerId', payload)
+          : await apiPost('/sales', payload);
+      final sale = _unwrap(res, 'sale');
 
-      if (res != null) {
-        final sid = (res['_id'] ?? res['id'])?.toString();
-        await SyncMeta.markSynced('sale', s.id, serverId: sid);
-        pushed++;
-      } else {
+      if (sale == null || sale['id'] == null) {
         failed++;
         errors.add('Failed to push sale ${s.id}');
+        continue;
+      }
+
+      final saleServerId = sale['id'].toString();
+      await SyncMeta.markSynced('sale', s.id, serverId: saleServerId);
+      pushed++;
+
+      final unsyncedPayment = s.amountPaid - s.syncedAmountPaid;
+      if (s.isCredit && unsyncedPayment > 0) {
+        final payRes = await apiPatch('/sales/$saleServerId/pay', {
+          'amountPaid': unsyncedPayment,
+          'paymentMethod': s.paymentMethod,
+        });
+        if (payRes != null) {
+          await _db.upsert('sales', s.copyWith(syncedAmountPaid: s.amountPaid).toMap());
+        }
       }
     }
 
     final serverSales = await apiGetList('/sales');
     if (serverSales != null) {
       for (final ss in serverSales) {
-        final serverId = (ss['_id'] ?? ss['id'])?.toString();
+        final serverId = ss['id']?.toString();
         if (serverId == null) continue;
-        final localId = await SyncMeta.findLocalId('sale', serverId);
+        if (await SyncMeta.findLocalId('sale', serverId) != null) { pulled++; continue; }
+        final amountPaid = (ss['amountPaid'] as num?)?.toDouble() ?? 0;
         final sale = SaleModel(
-          id: localId ?? 'srv_$serverId',
-          productType: ss['productType']?.toString() ?? 'eggs',
+          id: 'srv_$serverId',
+          productType: ss['product']?.toString() ?? 'eggs',
           quantity: (ss['quantity'] as num?)?.toDouble() ?? 0,
-          quantityUnit: ss['quantityUnit']?.toString() ?? 'units',
+          quantityUnit: ss['unit']?.toString() ?? 'units',
           pricePerUnit: (ss['pricePerUnit'] as num?)?.toDouble() ?? 0,
           totalAmount: (ss['totalAmount'] as num?)?.toDouble() ?? 0,
-          buyerName: ss['buyerName']?.toString() ?? '',
-          isCredit: ss['paymentStatus'] != 'paid',
+          buyerName: ss['buyer']?.toString() ?? '',
+          isCredit: ss['isCredit'] == true,
           paymentMethod: ss['paymentMethod']?.toString() ?? 'Cash',
-          amountPaid: (ss['amountPaid'] as num?)?.toDouble() ?? 0,
-          saleDate: DateTime.tryParse(ss['dateTime']?.toString() ?? '') ?? DateTime.now(),
+          amountPaid: amountPaid,
+          saleDate: DateTime.tryParse(ss['date']?.toString() ?? '') ?? DateTime.now(),
           dueDate: ss['dueDate'] != null ? DateTime.tryParse(ss['dueDate'].toString()) : null,
           notes: ss['notes']?.toString(),
+          syncedAmountPaid: amountPaid, // fresh from server — already reconciled
         );
         await _db.upsert('sales', sale.toMap());
         await SyncMeta.markSynced('sale', sale.id, serverId: serverId);
@@ -235,28 +642,27 @@ class SyncService {
     for (final v in rows) {
       final item = InventoryItemModel.fromMap(v);
       if (!await SyncMeta.isDirty('inventory', item.id)) continue;
+      final farmServerId = await _defaultFarmServerId();
+      if (farmServerId == null) continue;
+
       final payload = {
+        'farmId': farmServerId,
         'name': item.name,
-        'category': _mapCategoryToServer(item.category),
-        'quantity': item.quantity,
+        'category': item.category,
+        'currentQty': item.quantity,
         'unit': item.unit,
-        'dailyUsage': item.dailyUsage,
-        'supplier': item.supplier,
-        'pricePerUnit': item.pricePerUnit,
-        if (item.expiryDate != null) 'expiryDate': item.expiryDate!.toIso8601String(),
+        'lowStockThreshold': item.threshold,
+        'costPerUnit': item.pricePerUnit,
       };
 
       final serverId = await SyncMeta.getServerId('inventory', item.id);
-      Map<String, dynamic>? res;
-      if (serverId != null) {
-        res = await apiPut('/inventory/$serverId', payload);
-      } else {
-        res = await apiPost('/inventory', payload);
-      }
+      final res = serverId != null
+          ? await apiPut('/inventory/$serverId', payload)
+          : await apiPost('/inventory', payload);
+      final serverItem = _unwrap(res, 'item');
 
-      if (res != null) {
-        final sid = (res['_id'] ?? res['id'])?.toString();
-        await SyncMeta.markSynced('inventory', item.id, serverId: sid);
+      if (serverItem != null && serverItem['id'] != null) {
+        await SyncMeta.markSynced('inventory', item.id, serverId: serverItem['id'].toString());
         pushed++;
       } else {
         failed++;
@@ -267,22 +673,19 @@ class SyncService {
     final serverItems = await apiGetList('/inventory');
     if (serverItems != null) {
       for (final si in serverItems) {
-        final serverId = (si['_id'] ?? si['id'])?.toString();
+        final serverId = si['id']?.toString();
         if (serverId == null) continue;
         final localId = await SyncMeta.findLocalId('inventory', serverId);
         final item = InventoryItemModel(
           id: localId ?? 'srv_$serverId',
           name: si['name']?.toString() ?? '',
-          category: _mapCategoryFromServer(si['category']?.toString()),
-          quantity: (si['quantity'] as num?)?.toDouble() ?? 0,
+          category: si['category']?.toString() ?? 'feed',
+          quantity: (si['currentQty'] as num?)?.toDouble() ?? 0,
           unit: si['unit']?.toString() ?? 'kg',
-          threshold: (si['threshold'] as num?)?.toDouble() ?? 0,
-          dailyUsage: (si['dailyUsage'] as num?)?.toDouble() ?? 0,
-          pricePerUnit: (si['pricePerUnit'] as num?)?.toDouble() ?? 0,
-          supplier: si['supplier']?.toString() ?? '',
-          expiryDate: si['expiryDate'] != null
-              ? DateTime.tryParse(si['expiryDate'].toString())
-              : null,
+          threshold: (si['lowStockThreshold'] as num?)?.toDouble() ?? 0,
+          dailyUsage: 0,
+          pricePerUnit: (si['costPerUnit'] as num?)?.toDouble() ?? 0,
+          supplier: '',
         );
         await _db.upsert('inventory', item.toMap());
         await SyncMeta.markSynced('inventory', item.id, serverId: serverId);
@@ -293,85 +696,83 @@ class SyncService {
     return SyncResult(pushed: pushed, pulled: pulled, failed: failed, errors: errors);
   }
 
-  String _mapCategoryToServer(String local) {
-    switch (local) {
-      case 'commercial_feed':
-      case 'local_ingredient':
-        return 'feed';
-      case 'health':
-        return 'health';
-      default:
-        return 'production';
-    }
-  }
+  // ─── Health Events → vaccination_records ──────────────────────────────────
+  //
+  // The backend's /api/health endpoint is vaccination-shaped (vaccineName,
+  // dosage, due/administered dates, status pending|done|overdue) — a good
+  // fit for HealthEventModel. It has no field for symptom-based disease
+  // outbreak logging, so DiseaseModel (record_disease_sheet.dart) has no
+  // sync target and stays local-only for now.
 
-  String _mapCategoryFromServer(String? server) {
-    switch (server) {
-      case 'feed':
-        return 'commercial_feed';
-      case 'health':
-        return 'health';
-      default:
-        return 'equipment';
-    }
-  }
-
-  // ─── Mortality ────────────────────────────────────────────────────────────
-
-  Future<SyncResult> _syncMortality() async {
+  Future<SyncResult> _syncHealthEvents() async {
     int pushed = 0, pulled = 0, failed = 0;
     final errors = <String>[];
 
-    final rows = await _db.getAll('mortality');
+    final rows = await _db.getAll('health_events');
     for (final v in rows) {
-      final m = MortalityModel.fromMap(v);
-      if (!await SyncMeta.isDirty('mortality', m.id)) continue;
-      final flockServerId = await SyncMeta.getServerId('flock', m.flockId);
+      final e = HealthEventModel.fromMap(v);
+      if (!await SyncMeta.isDirty('healthEvent', e.id)) continue;
+      final farmServerId = await _farmServerIdForFlock(e.flockId);
+      if (farmServerId == null) continue;
+      final flockServerId = await _flockServerId(e.flockId);
+
       final payload = {
-        'birdCount': m.count,
-        'reason': m.cause,
-        'dateTime': m.date.toIso8601String(),
+        'farmId': farmServerId,
         if (flockServerId != null) 'flockId': flockServerId,
-        if (m.notes != null) 'notes': m.notes,
+        'vaccineName': e.name,
+        'dueDate': e.dueDate.toIso8601String(),
+        if (e.dose != null) 'dosage': e.dose,
+        if (e.notes != null) 'notes': e.notes,
       };
 
-      final serverId = await SyncMeta.getServerId('mortality', m.id);
-      final res = serverId != null
-          ? await apiPut('/logs/mortality/$serverId', payload)
-          : await apiPost('/logs/mortality', payload);
+      final existingServerId = await SyncMeta.getServerId('healthEvent', e.id);
+      final isCreate = existingServerId == null;
+      final res = isCreate
+          ? await apiPost('/health', payload)
+          : await apiPut('/health/$existingServerId', payload);
+      final record = _unwrap(res, 'record');
 
-      if (res != null) {
-        final sid = (res['_id'] ?? res['id'])?.toString();
-        await SyncMeta.markSynced('mortality', m.id, serverId: sid);
+      if (record != null && record['id'] != null) {
+        final eventServerId = record['id'].toString();
+        await SyncMeta.markSynced('healthEvent', e.id, serverId: eventServerId);
+        if (isCreate && e.isCompleted) {
+          await apiPatch('/health/$eventServerId/administer', {});
+        }
         pushed++;
       } else {
         failed++;
-        errors.add('Failed to push mortality ${m.id}');
+        errors.add('Failed to push health event ${e.name}');
       }
     }
 
-    final serverRecords = await apiGetList('/logs/mortality');
+    final serverRecords = await apiGetList('/health');
     if (serverRecords != null) {
       for (final sr in serverRecords) {
-        final serverId = (sr['_id'] ?? sr['id'])?.toString();
+        final serverId = sr['id']?.toString();
         if (serverId == null) continue;
-        final localId = await SyncMeta.findLocalId('mortality', serverId);
+        if (await SyncMeta.findLocalId('healthEvent', serverId) != null) { pulled++; continue; }
         final serverFlockId = sr['flockId']?.toString();
-        final localFlockId = serverFlockId != null
-            ? await SyncMeta.findLocalId('flock', serverFlockId) ?? serverFlockId
-            : '';
-
-        final record = MortalityModel(
-          id: localId ?? 'srv_$serverId',
-          count: (sr['birdCount'] as num?)?.toInt() ?? 0,
-          flockId: localFlockId,
-          flockName: sr['flockName']?.toString() ?? '',
-          cause: sr['reason']?.toString() ?? 'Unknown',
-          date: DateTime.tryParse(sr['dateTime']?.toString() ?? '') ?? DateTime.now(),
+        final localFlockId = serverFlockId != null ? await SyncMeta.findLocalId('flock', serverFlockId) : null;
+        final flockInfo = sr['flock'] is Map ? sr['flock'] as Map : null;
+        final status = sr['status']?.toString() ?? 'pending';
+        final event = HealthEventModel(
+          id: 'srv_$serverId',
+          flockId: localFlockId ?? '',
+          flockName: flockInfo != null
+              ? '${flockInfo['batchNumber'] ?? ''} · ${flockInfo['houseName'] ?? ''}'
+              : '',
+          eventType: 'vaccination',
+          name: sr['vaccineName']?.toString() ?? '',
+          dose: sr['dosage']?.toString(),
+          dueDate: DateTime.tryParse(sr['dueDate']?.toString() ?? '') ?? DateTime.now(),
+          isCompleted: status == 'done',
+          completedDate: sr['administeredDate'] != null
+              ? DateTime.tryParse(sr['administeredDate'].toString())
+              : null,
           notes: sr['notes']?.toString(),
         );
-        await _db.upsert('mortality', record.toMap());
-        await SyncMeta.markSynced('mortality', record.id, serverId: serverId);
+        await _db.upsert('health_events', event.toMap());
+        await SyncMeta.markSynced('healthEvent', event.id, serverId: serverId);
         pulled++;
       }
     }
@@ -379,7 +780,72 @@ class SyncService {
     return SyncResult(pushed: pushed, pulled: pulled, failed: failed, errors: errors);
   }
 
-  // ─── Diseases → backend health events ────────────────────────────────────
+  // ─── Weight Records ────────────────────────────────────────────────────────
+
+  Future<SyncResult> _syncWeights() async {
+    int pushed = 0, pulled = 0, failed = 0;
+    final errors = <String>[];
+
+    final rows = await _db.getAll('weights');
+    for (final v in rows) {
+      final w = WeightRecordModel.fromMap(v);
+      if (!await SyncMeta.isDirty('weight', w.id)) continue;
+      final farmServerId = await _farmServerIdForFlock(w.flockId);
+      if (farmServerId == null) continue;
+      final flockServerId = await _flockServerId(w.flockId);
+
+      final payload = {
+        'farmId': farmServerId,
+        if (flockServerId != null) 'flockId': flockServerId,
+        'week': w.week,
+        'averageWeightG': w.avgWeightGrams,
+        'sampleSize': w.sampleSize,
+        'date': w.date.toIso8601String(),
+      };
+
+      final serverId = await SyncMeta.getServerId('weight', w.id);
+      final res = serverId != null
+          ? await apiPut('/weights/$serverId', payload)
+          : await apiPost('/weights', payload);
+      final record = _unwrap(res, 'record');
+
+      if (record != null && record['id'] != null) {
+        await SyncMeta.markSynced('weight', w.id, serverId: record['id'].toString());
+        pushed++;
+      } else {
+        failed++;
+        errors.add('Failed to push weight record ${w.id}');
+      }
+    }
+
+    final serverRecords = await apiGetList('/weights');
+    if (serverRecords != null) {
+      for (final sr in serverRecords) {
+        final serverId = sr['id']?.toString();
+        if (serverId == null) continue;
+        if (await SyncMeta.findLocalId('weight', serverId) != null) { pulled++; continue; }
+        final serverFlockId = sr['flockId']?.toString();
+        final localFlockId = serverFlockId != null ? await SyncMeta.findLocalId('flock', serverFlockId) : null;
+        if (localFlockId == null) { pulled++; continue; }
+        final record = WeightRecordModel(
+          id: 'srv_$serverId',
+          flockId: localFlockId,
+          batchNumber: '',
+          week: (sr['week'] as num?)?.toInt() ?? 1,
+          avgWeightGrams: (sr['averageWeightG'] as num?)?.toDouble() ?? 0,
+          sampleSize: (sr['sampleSize'] as num?)?.toInt() ?? 0,
+          date: DateTime.tryParse(sr['date']?.toString() ?? '') ?? DateTime.now(),
+        );
+        await _db.upsert('weights', record.toMap());
+        await SyncMeta.markSynced('weight', record.id, serverId: serverId);
+        pulled++;
+      }
+    }
+
+    return SyncResult(pushed: pushed, pulled: pulled, failed: failed, errors: errors);
+  }
+
+  // ─── Diseases → disease_records ────────────────────────────────────────
 
   Future<SyncResult> _syncDiseases() async {
     int pushed = 0, pulled = 0, failed = 0;
@@ -389,56 +855,55 @@ class SyncService {
     for (final v in rows) {
       final d = DiseaseModel.fromMap(v);
       if (!await SyncMeta.isDirty('disease', d.id)) continue;
-      final flockServerId = await SyncMeta.getServerId('flock', d.flockId);
+      final farmServerId = await _farmServerIdForFlock(d.flockId);
+      if (farmServerId == null) continue;
+      final flockServerId = await _flockServerId(d.flockId);
+
       final payload = {
-        'affectedBirdCount': d.affectedCount,
-        'possibleDiagnosis': d.diseaseName,
-        'symptoms': [d.diseaseName],
-        'severity': 'moderate',
-        'dateTime': d.date.toIso8601String(),
-        'isResolved': false,
+        'farmId': farmServerId,
         if (flockServerId != null) 'flockId': flockServerId,
-        if (d.treatment != null) 'veterinarian': d.treatment,
+        'diseaseName': d.diseaseName,
+        'affectedCount': d.affectedCount,
+        if (d.treatment != null) 'treatment': d.treatment,
+        'date': d.date.toIso8601String(),
         if (d.notes != null) 'notes': d.notes,
       };
 
       final serverId = await SyncMeta.getServerId('disease', d.id);
       final res = serverId != null
-          ? await apiPut('/logs/health/$serverId', payload)
-          : await apiPost('/logs/health', payload);
+          ? await apiPut('/diseases/$serverId', payload)
+          : await apiPost('/diseases', payload);
+      final record = _unwrap(res, 'record');
 
-      if (res != null) {
-        final sid = (res['_id'] ?? res['id'])?.toString();
-        await SyncMeta.markSynced('disease', d.id, serverId: sid);
+      if (record != null && record['id'] != null) {
+        await SyncMeta.markSynced('disease', d.id, serverId: record['id'].toString());
         pushed++;
       } else {
         failed++;
-        errors.add('Failed to push disease ${d.id}');
+        errors.add('Failed to push disease record ${d.id}');
       }
     }
 
-    final serverEvents = await apiGetList('/logs/health');
-    if (serverEvents != null) {
-      for (final se in serverEvents) {
-        final serverId = (se['_id'] ?? se['id'])?.toString();
+    final serverRecords = await apiGetList('/diseases');
+    if (serverRecords != null) {
+      for (final sr in serverRecords) {
+        final serverId = sr['id']?.toString();
         if (serverId == null) continue;
-        if (await SyncMeta.findLocalId('disease', serverId) != null) {
-          pulled++;
-          continue;
-        }
-        final serverFlockId = se['flockId']?.toString();
-        final localFlockId = serverFlockId != null
-            ? await SyncMeta.findLocalId('flock', serverFlockId) ?? serverFlockId
-            : '';
+        if (await SyncMeta.findLocalId('disease', serverId) != null) { pulled++; continue; }
+        final serverFlockId = sr['flockId']?.toString();
+        final localFlockId = serverFlockId != null ? await SyncMeta.findLocalId('flock', serverFlockId) : null;
+        final flockInfo = sr['flock'] is Map ? sr['flock'] as Map : null;
         final disease = DiseaseModel(
           id: 'srv_$serverId',
-          flockId: localFlockId,
-          flockName: se['flockName']?.toString() ?? '',
-          diseaseName: se['possibleDiagnosis']?.toString() ?? 'Unknown',
-          date: DateTime.tryParse(se['dateTime']?.toString() ?? '') ?? DateTime.now(),
-          affectedCount: (se['affectedBirdCount'] as num?)?.toInt() ?? 0,
-          treatment: se['veterinarian']?.toString(),
-          notes: se['notes']?.toString(),
+          flockId: localFlockId ?? '',
+          flockName: flockInfo != null
+              ? '${flockInfo['batchNumber'] ?? ''} · ${flockInfo['houseName'] ?? ''}'
+              : '',
+          diseaseName: sr['diseaseName']?.toString() ?? 'Unknown',
+          date: DateTime.tryParse(sr['date']?.toString() ?? '') ?? DateTime.now(),
+          affectedCount: (sr['affectedCount'] as num?)?.toInt() ?? 0,
+          treatment: sr['treatment']?.toString(),
+          notes: sr['notes']?.toString(),
         );
         await _db.upsert('diseases', disease.toMap());
         await SyncMeta.markSynced('disease', disease.id, serverId: serverId);
@@ -447,6 +912,48 @@ class SyncService {
     }
 
     return SyncResult(pushed: pushed, pulled: pulled, failed: failed, errors: errors);
+  }
+
+  // ─── Inventory purchase costs → stock_activities ledger (for P&L) ────────
+  //
+  // Pushes each locally-recorded stock addition to POST /inventory/:id/stock,
+  // which both logs the cost in the backend's ledger AND syncs the quantity
+  // delta server-side. Requires the item to already be synced (has a server
+  // inventory id) — entries for not-yet-synced items retry on the next pass.
+
+  Future<SyncResult> _syncStockActivities() async {
+    int pushed = 0, failed = 0;
+    final errors = <String>[];
+
+    final rows = await _db.getAll('expenditures');
+    for (final v in rows) {
+      final e = ExpenditureModel.fromMap(v);
+      if (!await SyncMeta.isDirty('expenditure', e.id)) continue;
+      if (e.itemId == null) continue; // no target item — nothing to push
+      final itemServerId = await SyncMeta.getServerId('inventory', e.itemId!);
+      if (itemServerId == null) continue;
+
+      final res = await apiPost('/inventory/$itemServerId/stock', {
+        'action': 'added',
+        'quantity': e.quantity,
+        'totalCost': e.amount,
+        'date': e.date.toIso8601String(),
+        if (e.notes != null) 'notes': e.notes,
+      });
+
+      if (res != null && res['activity'] != null) {
+        final activity = res['activity'] as Map;
+        await SyncMeta.markSynced('expenditure', e.id, serverId: activity['id']?.toString());
+        pushed++;
+      } else {
+        failed++;
+        errors.add('Failed to push stock activity ${e.id}');
+      }
+    }
+
+    // No pull side — the ledger is a write-mostly log; local expenditures are
+    // the source of truth for what this device recorded.
+    return SyncResult(pushed: pushed, pulled: 0, failed: failed, errors: errors);
   }
 }
 

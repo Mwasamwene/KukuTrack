@@ -10,10 +10,15 @@ class LookupsNotifier extends StateNotifier<Map<String, List<String>>> {
     'suppliers': ['Unga Feeds', 'Local market', 'Vetcare', 'Other'],
     'diseases': ['Coccidiosis', 'Newcastle Disease', 'Fowl Typhoid', "Marek's Disease", 'Fowl Pox', 'Infectious Bronchitis', 'Heat Stress', 'Unknown'],
     'inventoryUnits': ['kg', 'litres', 'doses', 'bags', 'pieces'],
+    'inventoryFeeds': ['Broiler Starter', 'Broiler Finisher', 'Layer Mash', 'Kienyeji Mash', 'Chick Mash'],
+    'inventoryEquipment': ['Drinker', 'Feeder', 'Brooder Heater', 'Egg Tray', 'Weighing Scale'],
+    'inventoryMedications': ['Newcastle ND Vaccine', 'Gumboro Vaccine', 'Amprolium', 'Tetracycline', 'Multivitamins'],
   };
 
   // These categories are fully editable — defaults can be removed.
-  static const _editableCategories = {'paymentMethods', 'suppliers'};
+  static const _editableCategories = {
+    'paymentMethods', 'suppliers', 'inventoryFeeds', 'inventoryEquipment', 'inventoryMedications',
+  };
 
   LookupsNotifier() : super(_buildState({}, {})) {
     _load();

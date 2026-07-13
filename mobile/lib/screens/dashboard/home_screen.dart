@@ -95,9 +95,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final brokenEggsToday = todayEggs.fold(0, (sum, e) => sum + e.brokenEggs);
 
     // Feed stock
-    final feedItems = inventory
-        .where((i) => i.category == 'commercial_feed' || i.category == 'local_ingredient')
-        .toList();
+    final feedItems = inventory.where((i) => i.category == 'feed').toList();
     final feedKg = feedItems.fold(0.0, (sum, i) => sum + i.quantity);
 
     // Days remaining: minimum across feed items with dailyUsage set

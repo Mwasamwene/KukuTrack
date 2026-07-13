@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/database/app_database.dart';
 import '../core/models/farm_model.dart';
+import '../core/services/sync_service.dart';
 
 class FarmNotifier extends StateNotifier<List<FarmModel>> {
   FarmNotifier() : super([]) {
@@ -16,11 +17,13 @@ class FarmNotifier extends StateNotifier<List<FarmModel>> {
 
   Future<void> add(FarmModel farm) async {
     await _db.upsert('farms', farm.toMap());
+    await SyncMeta.markDirty('farm', farm.id);
     state = [...state, farm];
   }
 
   Future<void> update(FarmModel farm) async {
     await _db.upsert('farms', farm.toMap());
+    await SyncMeta.markDirty('farm', farm.id);
     state = state.map((f) => f.id == farm.id ? farm : f).toList();
   }
 

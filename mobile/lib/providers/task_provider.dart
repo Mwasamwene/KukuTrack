@@ -4,6 +4,7 @@ import '../core/database/app_database.dart';
 import '../core/models/flock_model.dart';
 import '../core/models/task_model.dart';
 import '../core/models/task_template_model.dart';
+import '../core/services/sync_service.dart';
 
 class TaskNotifier extends StateNotifier<List<TaskModel>> {
   DateTime _currentDate;
@@ -34,11 +35,13 @@ class TaskNotifier extends StateNotifier<List<TaskModel>> {
     final task = state.firstWhere((t) => t.id == id);
     final updated = task.copyWith(isDone: !task.isDone, isOverdue: false);
     await _db.upsert('tasks', updated.toMap());
+    await SyncMeta.markDirty('task', updated.id);
     state = state.map((t) => t.id == id ? updated : t).toList();
   }
 
   Future<void> add(TaskModel task) async {
     await _db.upsert('tasks', task.toMap());
+    await SyncMeta.markDirty('task', task.id);
     if (_dateKey(task.date) == _dateKey(_currentDate)) {
       state = [...state, task];
     }

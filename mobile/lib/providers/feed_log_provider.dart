@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/database/app_database.dart';
 import '../core/models/feed_log_model.dart';
+import '../core/services/sync_service.dart';
 
 class FeedLogNotifier extends StateNotifier<List<FeedLogModel>> {
   FeedLogNotifier() : super([]) {
@@ -17,6 +18,7 @@ class FeedLogNotifier extends StateNotifier<List<FeedLogModel>> {
 
   Future<void> add(FeedLogModel log) async {
     await _db.upsert('feed_logs', log.toMap());
+    await SyncMeta.markDirty('feedLog', log.id);
     state = [log, ...state];
   }
 

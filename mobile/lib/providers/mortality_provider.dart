@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/database/app_database.dart';
 import '../core/models/mortality_model.dart';
+import '../core/services/sync_service.dart';
 
 class MortalityNotifier extends StateNotifier<List<MortalityModel>> {
   MortalityNotifier() : super([]) {
@@ -17,6 +18,7 @@ class MortalityNotifier extends StateNotifier<List<MortalityModel>> {
 
   Future<void> add(MortalityModel record) async {
     await _db.upsert('mortality', record.toMap());
+    await SyncMeta.markDirty('mortality', record.id);
     state = [record, ...state];
   }
 

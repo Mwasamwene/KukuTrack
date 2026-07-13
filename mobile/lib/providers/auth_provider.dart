@@ -114,7 +114,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final body = jsonDecode(res.body) as Map;
       state = state.copyWith(
         isLoading: false,
-        error: body['message']?.toString() ?? 'Login failed',
+        error: (body['error'] ?? body['message'])?.toString() ?? 'Login failed',
       );
       return false;
     } catch (_) {
