@@ -16,6 +16,8 @@ class SaleNotifier extends StateNotifier<List<SaleModel>> {
       ..sort((a, b) => b.saleDate.compareTo(a.saleDate));
   }
 
+  Future<void> reload() => _load();
+
   Future<void> add(SaleModel sale) async {
     await _db.upsert('sales', sale.toMap());
     await SyncMeta.markDirty('sale', sale.id);

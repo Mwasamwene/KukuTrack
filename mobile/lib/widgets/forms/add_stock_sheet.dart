@@ -5,6 +5,7 @@ import '../../core/models/expenditure_model.dart';
 import '../../core/models/inventory_item_model.dart';
 import '../../core/utils/responsive.dart';
 import '../../providers/expenditure_provider.dart';
+import '../../providers/farm_provider.dart';
 import '../../providers/inventory_provider.dart';
 import '../../providers/lookups_provider.dart';
 import '../kk_sheet.dart';
@@ -20,9 +21,11 @@ class AddStockSheet extends ConsumerStatefulWidget {
 }
 
 class _AddStockSheetState extends ConsumerState<AddStockSheet> {
+  final _formKey = GlobalKey<FormState>();
   String _category = 'feed';
   String _nameSelection = _kCustomName;
   String _unit = 'kg';
+  String? _farmId;
   final _customNameCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController();
   final _costCtrl = TextEditingController();
@@ -59,23 +62,25 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
     _category = match.first.category;
     _nameSelection = match.first.name;
     _unit = match.first.unit;
+    _farmId = match.first.farmId;
   }
 
   InventoryItemModel? _existingItem(List<InventoryItemModel> items) {
     if (_nameSelection == _kCustomName) return null;
-    final match = items.where((i) => i.category == _category && i.name == _nameSelection);
+    final match = items.where((i) => i.farmId == _farmId && i.category == _category && i.name == _nameSelection);
     return match.isEmpty ? null : match.first;
   }
 
   Future<void> _save() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
     final name = _nameSelection == _kCustomName ? _customNameCtrl.text.trim() : _nameSelection;
-    if (name.isEmpty) return;
+    if (name.isEmpty || _farmId == null) return;
     final qty = double.tryParse(_qtyCtrl.text) ?? 0;
     if (qty <= 0) return;
     final cost = double.tryParse(_costCtrl.text) ?? 0;
 
     final items = ref.read(inventoryProvider);
-    final existing = items.where((i) => i.category == _category && i.name == name);
+    final existing = items.where((i) => i.farmId == _farmId && i.category == _category && i.name == name);
 
     InventoryItemModel item;
     if (existing.isNotEmpty) {
@@ -88,6 +93,7 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
     } else {
       item = InventoryItemModel(
         id: DateTime.now().microsecondsSinceEpoch.toString(),
+        farmId: _farmId!,
         name: name,
         category: _category,
         quantity: qty,
@@ -115,6 +121,10 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
             date: DateTime.now(),
             itemId: item.id,
             itemName: name,
+            // Restock: quantity isn't reflected anywhere else yet, apply the
+            // delta. New item: quantity is already set by its own creation
+            // payload above — applying it again would double it.
+            appliesToInventory: existing.isNotEmpty,
           ));
     }
 
@@ -125,6 +135,9 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
   Widget build(BuildContext context) {
     final items = ref.watch(inventoryProvider);
     _initFromExisting(items);
+
+    final farms = ref.watch(farmProvider);
+    if (_farmId == null && farms.isNotEmpty) _farmId = farms.first.id;
 
     final lookups = ref.watch(lookupsProvider);
     final units = lookups['inventoryUnits'] ?? ['kg'];
@@ -149,8 +162,19 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
       title: 'Add Stock',
       saveLabel: 'Add to Inventory',
       onSave: _save,
-      child: Column(
+      child: Form(
+        key: _formKey,
+        child: Column(
         children: [
+          KkField(
+            label: 'Farm',
+            child: DropdownButtonFormField<String>(
+              value: _farmId,
+              decoration: const InputDecoration(),
+              items: farms.map((f) => DropdownMenuItem(value: f.id, child: Text(f.name))).toList(),
+              onChanged: (v) => setState(() => _farmId = v),
+            ),
+          ),
           KkField(
             label: 'Category',
             child: DropdownButtonFormField<String>(
@@ -176,7 +200,7 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
               isExpanded: true,
               items: [
                 ...itemNames.map((n) {
-                  final match = items.where((i) => i.category == _category && i.name == n);
+                  final match = items.where((i) => i.farmId == _farmId && i.category == _category && i.name == n);
                   return DropdownMenuItem(
                     value: n,
                     child: Row(
@@ -228,18 +252,29 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
                 hintText: 'e.g. 100',
                 suffixText: existing?.unit ?? _unit,
               ),
+              validator: (v) {
+                final n = double.tryParse(v ?? '');
+                if (n == null || n <= 0) return 'Required';
+                return null;
+              },
             ),
           ),
           KkField(
-            label: 'Cost in TZS (optional)',
+            label: 'Total Cost (TZS)',
             child: TextFormField(
               controller: _costCtrl,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(hintText: 'Total cost'),
+              decoration: const InputDecoration(hintText: 'Required'),
+              validator: (v) {
+                final n = double.tryParse(v ?? '');
+                if (n == null || n <= 0) return 'Required — needed to track stock cost';
+                return null;
+              },
             ),
           ),
           const SizedBox(height: 8),
         ],
+        ),
       ),
     );
   }

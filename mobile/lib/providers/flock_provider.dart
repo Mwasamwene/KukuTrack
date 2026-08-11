@@ -15,6 +15,8 @@ class FlockNotifier extends StateNotifier<List<FlockModel>> {
     state = rows.map(FlockModel.fromMap).toList();
   }
 
+  Future<void> reload() => _load();
+
   Future<void> add(FlockModel flock) async {
     await _db.upsert('flocks', flock.toMap());
     await SyncMeta.markDirty('flock', flock.id);

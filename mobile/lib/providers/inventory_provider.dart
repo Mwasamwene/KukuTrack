@@ -15,6 +15,8 @@ class InventoryNotifier extends StateNotifier<List<InventoryItemModel>> {
     state = rows.map(InventoryItemModel.fromMap).toList();
   }
 
+  Future<void> reload() => _load();
+
   Future<void> add(InventoryItemModel item) async {
     await _db.upsert('inventory', item.toMap());
     await SyncMeta.markDirty('inventory', item.id);

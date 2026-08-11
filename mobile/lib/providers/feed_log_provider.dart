@@ -16,6 +16,8 @@ class FeedLogNotifier extends StateNotifier<List<FeedLogModel>> {
       ..sort((a, b) => b.date.compareTo(a.date));
   }
 
+  Future<void> reload() => _load();
+
   Future<void> add(FeedLogModel log) async {
     await _db.upsert('feed_logs', log.toMap());
     await SyncMeta.markDirty('feedLog', log.id);

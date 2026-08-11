@@ -18,6 +18,8 @@ class HealthNotifier extends StateNotifier<List<HealthEventModel>> {
       ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
   }
 
+  Future<void> reload() => _load();
+
   Future<void> syncWithFlocks(List<FlockModel> flocks) async {
     final existingRows = await _db.getAll('health_events');
     final existingIds = existingRows.map((r) => r['id'] as String).toSet();

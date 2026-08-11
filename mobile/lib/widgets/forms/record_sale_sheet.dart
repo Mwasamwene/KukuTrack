@@ -5,6 +5,7 @@ import '../../core/constants/poultry_constants.dart';
 import '../../core/models/sale_model.dart';
 import '../../core/utils/responsive.dart';
 import '../../providers/egg_provider.dart';
+import '../../providers/farm_provider.dart';
 import '../../providers/flock_provider.dart';
 import '../../providers/lookups_provider.dart';
 import '../../providers/sale_provider.dart';
@@ -21,6 +22,7 @@ class _RecordSaleSheetState extends ConsumerState<RecordSaleSheet> {
   final _formKey = GlobalKey<FormState>();
 
   String _product = 'Eggs';
+  String? _farmId;
   final _qtyCtrl = TextEditingController();
   final _priceCtrl = TextEditingController();
   final _buyerCtrl = TextEditingController();
@@ -112,6 +114,7 @@ class _RecordSaleSheetState extends ConsumerState<RecordSaleSheet> {
 
   Future<void> _save() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (_farmId == null) return;
 
     final qty = double.tryParse(_qtyCtrl.text) ?? 0;
     final price = double.tryParse(_priceCtrl.text) ?? 0;
@@ -120,6 +123,7 @@ class _RecordSaleSheetState extends ConsumerState<RecordSaleSheet> {
 
     final sale = SaleModel(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
+      farmId: _farmId!,
       productType: _productType,
       quantity: qty,
       quantityUnit: _qtyUnit,
@@ -155,6 +159,8 @@ class _RecordSaleSheetState extends ConsumerState<RecordSaleSheet> {
     final payMethods = ref.watch(lookupsProvider)['paymentMethods'] ?? const ['Cash', 'Mpesa', 'HaloPesa', 'Airtel Money'];
     if (!products.contains(_product)) _product = products.first;
     if (!payMethods.contains(_payMethod)) _payMethod = payMethods.first;
+    final farms = ref.watch(farmProvider);
+    if (_farmId == null && farms.isNotEmpty) _farmId = farms.first.id;
 
     return KkSheet(
       title: 'Record Sale',
@@ -165,6 +171,15 @@ class _RecordSaleSheetState extends ConsumerState<RecordSaleSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            KkField(
+              label: 'Farm',
+              child: DropdownButtonFormField<String>(
+                value: _farmId,
+                decoration: const InputDecoration(),
+                items: farms.map((f) => DropdownMenuItem(value: f.id, child: Text(f.name))).toList(),
+                onChanged: (v) => setState(() => _farmId = v),
+              ),
+            ),
             KkField(
               label: 'Product',
               child: GridView.count(

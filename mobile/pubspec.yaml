@@ -34,6 +34,9 @@ dependencies:
   # Secure storage (JWT token)
   flutter_secure_storage: ^9.2.2
 
+  # Password hashing (offline login cache)
+  crypto: ^3.0.3
+
   # Date & formatting
   intl: ^0.19.0
 

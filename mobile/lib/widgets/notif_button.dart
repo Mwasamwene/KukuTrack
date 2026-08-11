@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/app_colors.dart';
-import '../providers/health_provider.dart';
-import '../providers/inventory_provider.dart';
-import '../providers/sale_provider.dart';
+import '../providers/alert_provider.dart';
 import 'kk_sheet.dart';
 import 'alert_banner.dart';
 
@@ -12,10 +10,7 @@ class NotifButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final overdueHealth = ref.watch(healthProvider).where((e) => e.isOverdue).length;
-    final lowStock = ref.watch(inventoryProvider.notifier).lowStock.length;
-    final overdueCredit = ref.watch(saleProvider).where((s) => s.isCredit && !s.isPaid).length;
-    final hasNotifs = overdueHealth + lowStock + overdueCredit > 0;
+    final hasNotifs = ref.watch(visibleAlertsProvider).isNotEmpty;
 
     return Stack(
       clipBehavior: Clip.none,
@@ -51,14 +46,31 @@ class NotifButton extends ConsumerWidget {
   }
 }
 
+IconData alertIcon(String ruleType) {
+  switch (ruleType) {
+    case 'overdue_vaccine':
+      return Icons.warning_amber_rounded;
+    case 'low_stock':
+      return Icons.bolt_rounded;
+    case 'credit_due':
+      return Icons.payments_outlined;
+    case 'mortality_anomaly':
+      return Icons.monitor_heart_outlined;
+    case 'feed_depletion':
+      return Icons.hourglass_bottom_rounded;
+    case 'weight_deviation':
+      return Icons.monitor_weight_outlined;
+    default:
+      return Icons.info_outline;
+  }
+}
+
 class _NotifSheet extends ConsumerWidget {
   const _NotifSheet();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final overdueHealth = ref.watch(healthProvider).where((e) => e.isOverdue).toList();
-    final lowStock = ref.watch(inventoryProvider.notifier).lowStock;
-    final overdueCredit = ref.watch(saleProvider).where((s) => s.isCredit && !s.isPaid).toList();
+    final alerts = ref.watch(visibleAlertsProvider);
 
     return KkSheet(
       title: 'Notifications',
@@ -66,28 +78,27 @@ class _NotifSheet extends ConsumerWidget {
       onSave: () => Navigator.pop(context),
       child: Column(
         children: [
-          if (overdueHealth.isEmpty && lowStock.isEmpty && overdueCredit.isEmpty)
+          if (alerts.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 32),
               child: Center(child: Text('No new notifications', style: TextStyle(color: AppColors.n400))),
             ),
-          ...overdueHealth.map((e) => AlertBanner(
-                icon: Icons.warning_amber_rounded,
-                title: '${e.name} overdue',
-                sub: e.flockName,
-                tag: 'Urgent',
-              )),
-          ...lowStock.map((i) => AlertBanner.warning(
-                icon: Icons.bolt_rounded,
-                title: '${i.name} stock low',
-                sub: '${i.quantity.toStringAsFixed(0)} ${i.unit} remaining',
-                tag: i.daysRemaining >= 0 ? '~${i.daysRemaining} days left' : null,
-              )),
-          ...overdueCredit.map((s) => AlertBanner.warning(
-                icon: Icons.payments_outlined,
-                title: 'Credit payment overdue',
-                sub: '${s.buyerName} · TZS ${s.balance.toStringAsFixed(0)}',
-              )),
+          ...alerts.map((a) {
+            final banner = a.severity == 'critical'
+                ? AlertBanner(
+                    icon: alertIcon(a.ruleType),
+                    title: a.title,
+                    sub: a.body ?? '',
+                    onTap: () => ref.read(alertProvider.notifier).markRead(a.id),
+                  )
+                : AlertBanner.warning(
+                    icon: alertIcon(a.ruleType),
+                    title: a.title,
+                    sub: a.body ?? '',
+                    onTap: () => ref.read(alertProvider.notifier).markRead(a.id),
+                  );
+            return banner;
+          }),
           const SizedBox(height: 8),
         ],
       ),

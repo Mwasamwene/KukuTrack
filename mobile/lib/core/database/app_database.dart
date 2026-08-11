@@ -18,7 +18,7 @@ class AppDatabase {
 
   Future<Database> _open() async {
     final path = join(await getDatabasesPath(), 'kukutrack.db');
-    return openDatabase(path, version: 7, onCreate: _onCreate, onUpgrade: _onUpgrade);
+    return openDatabase(path, version: 10, onCreate: _onCreate, onUpgrade: _onUpgrade);
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -49,6 +49,37 @@ class AppDatabase {
     if (oldVersion < 7) {
       await db.execute('ALTER TABLE sales ADD COLUMN syncedAmountPaid REAL NOT NULL DEFAULT 0');
     }
+    if (oldVersion < 8) {
+      // Tasks/sales/inventory previously had no farm association at all —
+      // every record silently synced to whichever farm synced first. Tie
+      // them to a real farm so sync (and multi-farm/team use) is correct.
+      await db.execute("ALTER TABLE tasks ADD COLUMN farmId TEXT NOT NULL DEFAULT ''");
+      await db.execute("ALTER TABLE sales ADD COLUMN farmId TEXT NOT NULL DEFAULT ''");
+      await db.execute("ALTER TABLE inventory ADD COLUMN farmId TEXT NOT NULL DEFAULT ''");
+
+      final farms = await db.query('farms', limit: 1);
+      if (farms.isNotEmpty) {
+        final firstFarmId = farms.first['id'];
+        await db.update('tasks', {'farmId': firstFarmId}, where: "farmId = ''");
+        await db.update('sales', {'farmId': firstFarmId}, where: "farmId = ''");
+        await db.update('inventory', {'farmId': firstFarmId}, where: "farmId = ''");
+      }
+    }
+    if (oldVersion < 9) {
+      // A new item's initial stock was being counted twice server-side: once
+      // via the item's own creation quantity, again via the linked
+      // expenditure's stock-activity delta. This flag lets sync distinguish
+      // "already reflected" (initial stock) from "not yet applied" (restock).
+      await db.execute('ALTER TABLE expenditures ADD COLUMN appliesToInventory INTEGER NOT NULL DEFAULT 1');
+    }
+    if (oldVersion < 10) {
+      // Feed usage / manual stock deductions were never reaching the server
+      // at all (PUT /inventory/:id ignores currentQty; nothing else pushed
+      // the delta) — the local deduction would get silently overwritten back
+      // to the un-deducted amount on the next sync. 'action' lets a ledger
+      // entry represent a deduction ('removed'), not just a purchase.
+      await db.execute("ALTER TABLE expenditures ADD COLUMN action TEXT NOT NULL DEFAULT 'added'");
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -63,13 +94,13 @@ class AppDatabase {
       startDate TEXT NOT NULL, status TEXT NOT NULL, notes TEXT)''');
 
     await db.execute('''CREATE TABLE tasks (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, birdType TEXT NOT NULL,
+      id TEXT PRIMARY KEY, farmId TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, birdType TEXT NOT NULL,
       badgeLabel TEXT NOT NULL, period TEXT NOT NULL, time TEXT NOT NULL,
       isDone INTEGER NOT NULL DEFAULT 0, isOverdue INTEGER NOT NULL DEFAULT 0,
       date TEXT NOT NULL)''');
 
     await db.execute('''CREATE TABLE sales (
-      id TEXT PRIMARY KEY, productType TEXT NOT NULL, quantity REAL NOT NULL,
+      id TEXT PRIMARY KEY, farmId TEXT NOT NULL DEFAULT '', productType TEXT NOT NULL, quantity REAL NOT NULL,
       quantityUnit TEXT NOT NULL, pricePerUnit REAL NOT NULL,
       totalAmount REAL NOT NULL, buyerName TEXT NOT NULL, buyerPhone TEXT,
       isCredit INTEGER NOT NULL DEFAULT 0, paymentMethod TEXT NOT NULL,
@@ -91,7 +122,7 @@ class AppDatabase {
       notes TEXT)''');
 
     await db.execute('''CREATE TABLE inventory (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL,
+      id TEXT PRIMARY KEY, farmId TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, category TEXT NOT NULL,
       quantity REAL NOT NULL, unit TEXT NOT NULL, threshold REAL NOT NULL,
       dailyUsage REAL NOT NULL, pricePerUnit REAL NOT NULL,
       supplier TEXT NOT NULL, expiryDate TEXT)''');
@@ -133,7 +164,9 @@ class AppDatabase {
     await db.execute('''CREATE TABLE expenditures (
       id TEXT PRIMARY KEY, category TEXT NOT NULL, description TEXT NOT NULL,
       amount REAL NOT NULL, quantity REAL NOT NULL DEFAULT 0, date TEXT NOT NULL,
-      itemId TEXT, itemName TEXT, notes TEXT)''');
+      itemId TEXT, itemName TEXT, notes TEXT,
+      appliesToInventory INTEGER NOT NULL DEFAULT 1,
+      action TEXT NOT NULL DEFAULT 'added')''');
   }
 
   // ─── Generic helpers ───────────────────────────────────────────────────────

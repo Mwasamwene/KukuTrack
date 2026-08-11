@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/utils/responsive.dart';
 import '../../providers/auth_provider.dart';
-import '../../providers/sync_provider.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -24,19 +23,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.dispose();
   }
 
+  // Sync is triggered by App's auth-state listener (app.dart) on every
+  // transition into an authenticated session, not just here.
   Future<void> _login() async {
-    final ok = await ref.read(authProvider.notifier).login(
+    await ref.read(authProvider.notifier).login(
           _emailCtrl.text.trim(),
           _passCtrl.text,
         );
-    if (ok && mounted) {
-      // Trigger initial sync after login
-      ref.read(syncProvider.notifier).syncNow();
-    }
-  }
-
-  Future<void> _offline() async {
-    await ref.read(authProvider.notifier).useOfflineMode();
   }
 
   @override
@@ -174,22 +167,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               strokeWidth: 2, color: Colors.white),
                         )
                       : const Text('Sign In'),
-                ),
-              ),
-
-              SizedBox(height: context.r(16)),
-
-              // Offline mode
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: auth.isLoading ? null : _offline,
-                  icon: Icon(Icons.wifi_off_rounded, size: context.r(16)),
-                  label: const Text('Use Offline (no sync)'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.n500,
-                    side: const BorderSide(color: AppColors.n200),
-                  ),
                 ),
               ),
 

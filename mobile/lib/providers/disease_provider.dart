@@ -16,6 +16,8 @@ class DiseaseNotifier extends StateNotifier<List<DiseaseModel>> {
       ..sort((a, b) => b.date.compareTo(a.date));
   }
 
+  Future<void> reload() => _load();
+
   Future<void> add(DiseaseModel d) async {
     await _db.upsert('diseases', d.toMap());
     await SyncMeta.markDirty('disease', d.id);

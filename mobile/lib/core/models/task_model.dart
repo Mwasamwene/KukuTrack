@@ -1,5 +1,6 @@
 class TaskModel {
   final String id;
+  final String farmId;
   final String name;
   final String birdType; // broiler | layer | kienyeji | all
   final String badgeLabel; // display label e.g. "Broiler"
@@ -11,6 +12,7 @@ class TaskModel {
 
   const TaskModel({
     required this.id,
+    required this.farmId,
     required this.name,
     required this.birdType,
     required this.badgeLabel,
@@ -23,6 +25,7 @@ class TaskModel {
 
   TaskModel copyWith({
     String? id,
+    String? farmId,
     String? name,
     String? birdType,
     String? badgeLabel,
@@ -34,6 +37,7 @@ class TaskModel {
   }) =>
       TaskModel(
         id: id ?? this.id,
+        farmId: farmId ?? this.farmId,
         name: name ?? this.name,
         birdType: birdType ?? this.birdType,
         badgeLabel: badgeLabel ?? this.badgeLabel,
@@ -46,6 +50,7 @@ class TaskModel {
 
   factory TaskModel.fromMap(Map m) => TaskModel(
         id: (m['id'] ?? '').toString(),
+        farmId: (m['farmId'] ?? '').toString(),
         name: (m['name'] ?? '').toString(),
         birdType: (m['birdType'] ?? 'all').toString(),
         badgeLabel: (m['badgeLabel'] ?? '').toString(),
@@ -58,6 +63,7 @@ class TaskModel {
 
   Map<String, dynamic> toMap() => {
         'id': id,
+        'farmId': farmId,
         'name': name,
         'birdType': birdType,
         'badgeLabel': badgeLabel,

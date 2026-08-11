@@ -9,7 +9,6 @@ import '../../providers/farm_provider.dart';
 import '../../providers/flock_provider.dart';
 import '../../widgets/notif_button.dart';
 import '../../widgets/forms/add_batch_sheet.dart';
-import '../../widgets/forms/add_farm_sheet.dart';
 
 final _nf2 = NumberFormat('#,##0');
 
@@ -49,25 +48,26 @@ class _FarmsScreenState extends ConsumerState<FarmsScreen> {
       body: ListView(
         padding: EdgeInsets.fromLTRB(context.hPad, context.r(10), context.hPad, context.bottomPad),
         children: [
-          Row(
-            children: [
-              Text('Your Farms',
-                  style: TextStyle(fontSize: context.sp(14), fontWeight: FontWeight.w700, color: AppColors.n900)),
-              const Spacer(),
-              GestureDetector(
-                onTap: () => _openSheet(const AddFarmSheet()),
-                child: Text('+ Add Farm',
-                    style: TextStyle(fontSize: context.sp(13), color: AppColors.primary, fontWeight: FontWeight.w500)),
-              ),
-            ],
-          ),
+          Text('Your Farms',
+              style: TextStyle(fontSize: context.sp(14), fontWeight: FontWeight.w700, color: AppColors.n900)),
           SizedBox(height: context.r(10)),
-          ...farms.map((farm) => _FarmCard(
-                farm: farm,
-                birds: flocks.where((f) => f.farmId == farm.id && f.status == 'active').fold(0, (sum, f) => sum + f.currentCount),
-                batches: flocks.where((f) => f.farmId == farm.id && f.status == 'active').length,
-                onAddBatch: () => _openSheet(const AddBatchSheet()),
-              )),
+          if (farms.isEmpty)
+            Container(
+              padding: EdgeInsets.all(context.r(16)),
+              decoration: BoxDecoration(color: AppColors.n100, borderRadius: BorderRadius.circular(12)),
+              child: Center(
+                child: Text('No farms yet. Create a farm on the web portal, then sync to see it here.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.n400, fontSize: context.sp(12))),
+              ),
+            )
+          else
+            ...farms.map((farm) => _FarmCard(
+                  farm: farm,
+                  birds: flocks.where((f) => f.farmId == farm.id && f.status == 'active').fold(0, (sum, f) => sum + f.currentCount),
+                  batches: flocks.where((f) => f.farmId == farm.id && f.status == 'active').length,
+                  onAddBatch: () => _openSheet(const AddBatchSheet()),
+                )),
           SizedBox(height: context.r(16)),
 
           Text('Active Houses',

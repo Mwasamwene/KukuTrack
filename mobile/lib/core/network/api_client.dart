@@ -3,8 +3,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 // Change this to your server's IP or domain.
-// Android emulator → 10.0.2.2:5000  |  Real device on same Wi-Fi → 192.168.x.x:5000
-const String apiBaseUrl = 'http://10.0.2.2:5000/api';
+// Physical device over WiFi → this PC's LAN IP  |  Android emulator → 10.0.2.2:5000
+const String apiBaseUrl = 'http://192.168.1.11:5000/api';
 const String _tokenKey = 'kuku_jwt';
 const _storage = FlutterSecureStorage();
 const _timeout = Duration(seconds: 20);
@@ -27,7 +27,7 @@ List<dynamic> _extractList(dynamic body) {
   if (body is Map) {
     for (final key in [
       'data', 'farms', 'flocks', 'sales', 'items', 'tasks', 'records',
-      'collections', 'logs', 'activities', 'eggs', 'events',
+      'collections', 'logs', 'activities', 'eggs', 'events', 'alerts',
     ]) {
       if (body[key] is List) return body[key] as List;
     }

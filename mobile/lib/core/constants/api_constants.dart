@@ -1,6 +1,7 @@
 class ApiConstants {
-  static const String baseUrl = 'http://10.0.2.2:5000/api'; // Android emulator → localhost
-  // For physical device, change to your machine's local IP, e.g. 'http://192.168.1.x:5000/api'
+  // Physical device over WiFi → this PC's LAN IP. Both devices must be on the same network.
+  static const String baseUrl = 'http://192.168.1.11:5000/api';
+  // Android emulator (instead of a physical device): 'http://10.0.2.2:5000/api'
 
   static const String login = '/auth/login';
   static const String register = '/auth/register';

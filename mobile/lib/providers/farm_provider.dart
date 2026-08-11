@@ -15,11 +15,7 @@ class FarmNotifier extends StateNotifier<List<FarmModel>> {
     state = rows.map(FarmModel.fromMap).toList();
   }
 
-  Future<void> add(FarmModel farm) async {
-    await _db.upsert('farms', farm.toMap());
-    await SyncMeta.markDirty('farm', farm.id);
-    state = [...state, farm];
-  }
+  Future<void> reload() => _load();
 
   Future<void> update(FarmModel farm) async {
     await _db.upsert('farms', farm.toMap());

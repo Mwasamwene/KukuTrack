@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/models/expenditure_model.dart';
 import '../../core/models/inventory_item_model.dart';
 import '../../core/utils/responsive.dart';
+import '../../providers/expenditure_provider.dart';
 import '../../providers/inventory_provider.dart';
 import '../kk_sheet.dart';
 
@@ -38,7 +40,27 @@ class _DeductStockSheetState extends ConsumerState<DeductStockSheet> {
     if (_itemId == null) return;
     final qty = double.tryParse(_qtyCtrl.text) ?? 0;
     if (qty <= 0) return;
+    final item = ref.read(inventoryProvider).firstWhere((i) => i.id == _itemId);
+    final reason = _reasonCtrl.text.trim();
+
+    // Deduct locally for instant UI feedback, and via a 'removed' ledger
+    // entry so the deduction actually reaches the server (see
+    // record_feed_sheet.dart for why PUT alone can't carry it).
     await ref.read(inventoryProvider.notifier).deductStock(_itemId!, qty);
+    await ref.read(expenditureProvider.notifier).add(ExpenditureModel(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          category: item.expenditureCategoryLabel,
+          description: '${item.name} — ${qty.toStringAsFixed(qty % 1 == 0 ? 0 : 1)} ${item.unit} removed'
+              '${reason.isNotEmpty ? ' ($reason)' : ''}',
+          amount: 0,
+          quantity: qty,
+          date: DateTime.now(),
+          itemId: item.id,
+          itemName: item.name,
+          appliesToInventory: true,
+          action: 'removed',
+          notes: reason.isEmpty ? null : reason,
+        ));
     if (mounted) Navigator.pop(context);
   }
 

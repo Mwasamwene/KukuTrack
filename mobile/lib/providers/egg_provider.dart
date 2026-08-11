@@ -15,6 +15,8 @@ class EggNotifier extends StateNotifier<List<EggCollectionModel>> {
     state = rows.map(EggCollectionModel.fromMap).toList();
   }
 
+  Future<void> reload() => _load();
+
   Future<void> add(EggCollectionModel collection) async {
     await _db.upsert('eggs', collection.toMap());
     await SyncMeta.markDirty('egg', collection.id);

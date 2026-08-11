@@ -1,5 +1,6 @@
 class SaleModel {
   final String id;
+  final String farmId;
   final String productType; // eggs | live_chicken | meat | manure
   final double quantity;
   final String quantityUnit; // trays | birds | kg | bags
@@ -20,6 +21,7 @@ class SaleModel {
 
   const SaleModel({
     required this.id,
+    required this.farmId,
     required this.productType,
     required this.quantity,
     required this.quantityUnit,
@@ -56,6 +58,7 @@ class SaleModel {
 
   SaleModel copyWith({
     String? id,
+    String? farmId,
     String? productType,
     double? quantity,
     String? quantityUnit,
@@ -73,6 +76,7 @@ class SaleModel {
   }) =>
       SaleModel(
         id: id ?? this.id,
+        farmId: farmId ?? this.farmId,
         productType: productType ?? this.productType,
         quantity: quantity ?? this.quantity,
         quantityUnit: quantityUnit ?? this.quantityUnit,
@@ -91,6 +95,7 @@ class SaleModel {
 
   factory SaleModel.fromMap(Map m) => SaleModel(
         id: (m['id'] ?? '').toString(),
+        farmId: (m['farmId'] ?? '').toString(),
         productType: (m['productType'] ?? 'eggs').toString(),
         quantity: double.tryParse(m['quantity'].toString()) ?? 0,
         quantityUnit: (m['quantityUnit'] ?? '').toString(),
@@ -109,6 +114,7 @@ class SaleModel {
 
   Map<String, dynamic> toMap() => {
         'id': id,
+        'farmId': farmId,
         'productType': productType,
         'quantity': quantity,
         'quantityUnit': quantityUnit,

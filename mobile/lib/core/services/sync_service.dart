@@ -124,18 +124,6 @@ class SyncService {
     return sid != null ? int.tryParse(sid) : null;
   }
 
-  /// Fallback for entities that don't track a farm locally (tasks, sales,
-  /// inventory) — uses the first synced farm. Fine for the common single-farm
-  /// case; multi-farm users would need real farm tracking on these models.
-  Future<int?> _defaultFarmServerId() async {
-    final rows = await _db.getAll('farms');
-    for (final row in rows) {
-      final sid = await _farmServerId(row['id'].toString());
-      if (sid != null) return sid;
-    }
-    return null;
-  }
-
   Future<int?> _flockServerId(String localFlockId) async {
     final sid = await SyncMeta.getServerId('flock', localFlockId);
     return sid != null ? int.tryParse(sid) : null;
@@ -224,7 +212,7 @@ class SyncService {
         'initialCount': f.initialCount,
         'currentCount': f.currentCount,
         'houseName': f.houseName,
-        'startDate': f.startDate.toIso8601String(),
+        'startDate': f.startDate.toUtc().toIso8601String(),
         'status': f.status,
         if (f.notes != null) 'notes': f.notes,
       };
@@ -286,8 +274,8 @@ class SyncService {
     for (final v in rows) {
       final t = TaskModel.fromMap(v);
       if (!await SyncMeta.isDirty('task', t.id)) continue;
-      final farmServerId = await _defaultFarmServerId();
-      if (farmServerId == null) continue;
+      final farmServerId = await _farmServerId(t.farmId);
+      if (farmServerId == null) continue; // farm not synced yet — retry next pass
 
       final payload = {
         'farmId': farmServerId,
@@ -295,7 +283,7 @@ class SyncService {
         'birdType': t.birdType,
         'timeOfDay': t.period,
         'scheduledTime': t.time,
-        'date': t.date.toIso8601String(),
+        'date': t.date.toUtc().toIso8601String(),
         'done': t.isDone,
         'overdue': t.isOverdue,
       };
@@ -321,9 +309,13 @@ class SyncService {
         final serverId = st['id']?.toString();
         if (serverId == null) continue;
         if (await SyncMeta.findLocalId('task', serverId) != null) { pulled++; continue; }
+        final serverFarmId = st['farmId']?.toString();
+        final localFarmId = serverFarmId != null ? await SyncMeta.findLocalId('farm', serverFarmId) : null;
+        if (localFarmId == null) { pulled++; continue; } // unknown farm locally — skip to avoid orphans
         final birdType = st['birdType']?.toString() ?? 'all';
         final task = TaskModel(
           id: 'srv_$serverId',
+          farmId: localFarmId,
           name: st['name']?.toString() ?? '',
           birdType: birdType,
           badgeLabel: birdType[0].toUpperCase() + birdType.substring(1),
@@ -361,7 +353,7 @@ class SyncService {
         if (flockServerId != null) 'flockId': flockServerId,
         'feedType': l.feedType,
         'amountKg': l.amountKg,
-        'date': l.date.toIso8601String(),
+        'date': l.date.toUtc().toIso8601String(),
       };
 
       final serverId = await SyncMeta.getServerId('feedLog', l.id);
@@ -426,7 +418,7 @@ class SyncService {
         if (flockServerId != null) 'flockId': flockServerId,
         'goodEggs': e.goodEggs,
         'brokenEggs': e.brokenEggs,
-        'date': e.date.toIso8601String(),
+        'date': e.date.toUtc().toIso8601String(),
         if (e.notes != null) 'notes': e.notes,
       };
 
@@ -490,8 +482,12 @@ class SyncService {
         if (flockServerId != null) 'flockId': flockServerId,
         'count': m.count,
         'cause': m.cause,
-        'date': m.date.toIso8601String(),
+        'date': m.date.toUtc().toIso8601String(),
         if (m.notes != null) 'notes': m.notes,
+        // The mobile app already decrements the flock's currentCount locally
+        // and pushes it via _syncFlocks() — tell the backend not to also
+        // auto-decrement here, or the death count would be applied twice.
+        'applyToFlock': false,
       };
 
       final serverId = await SyncMeta.getServerId('mortality', m.id);
@@ -555,8 +551,8 @@ class SyncService {
     for (final v in rows) {
       final s = SaleModel.fromMap(v);
       if (!await SyncMeta.isDirty('sale', s.id)) continue;
-      final farmServerId = await _defaultFarmServerId();
-      if (farmServerId == null) continue;
+      final farmServerId = await _farmServerId(s.farmId);
+      if (farmServerId == null) continue; // farm not synced yet — retry next pass
 
       final payload = {
         'farmId': farmServerId,
@@ -567,8 +563,8 @@ class SyncService {
         'buyer': s.buyerName,
         'isCredit': s.isCredit,
         'paymentMethod': s.paymentMethod,
-        if (s.dueDate != null) 'dueDate': s.dueDate!.toIso8601String(),
-        'date': s.saleDate.toIso8601String(),
+        if (s.dueDate != null) 'dueDate': s.dueDate!.toUtc().toIso8601String(),
+        'date': s.saleDate.toUtc().toIso8601String(),
         if (s.notes != null) 'notes': s.notes,
       };
 
@@ -606,9 +602,13 @@ class SyncService {
         final serverId = ss['id']?.toString();
         if (serverId == null) continue;
         if (await SyncMeta.findLocalId('sale', serverId) != null) { pulled++; continue; }
+        final serverFarmId = ss['farmId']?.toString();
+        final localFarmId = serverFarmId != null ? await SyncMeta.findLocalId('farm', serverFarmId) : null;
+        if (localFarmId == null) { pulled++; continue; } // unknown farm locally — skip to avoid orphans
         final amountPaid = (ss['amountPaid'] as num?)?.toDouble() ?? 0;
         final sale = SaleModel(
           id: 'srv_$serverId',
+          farmId: localFarmId,
           productType: ss['product']?.toString() ?? 'eggs',
           quantity: (ss['quantity'] as num?)?.toDouble() ?? 0,
           quantityUnit: ss['unit']?.toString() ?? 'units',
@@ -642,8 +642,8 @@ class SyncService {
     for (final v in rows) {
       final item = InventoryItemModel.fromMap(v);
       if (!await SyncMeta.isDirty('inventory', item.id)) continue;
-      final farmServerId = await _defaultFarmServerId();
-      if (farmServerId == null) continue;
+      final farmServerId = await _farmServerId(item.farmId);
+      if (farmServerId == null) continue; // farm not synced yet — retry next pass
 
       final payload = {
         'farmId': farmServerId,
@@ -675,9 +675,13 @@ class SyncService {
       for (final si in serverItems) {
         final serverId = si['id']?.toString();
         if (serverId == null) continue;
+        final serverFarmId = si['farmId']?.toString();
+        final localFarmId = serverFarmId != null ? await SyncMeta.findLocalId('farm', serverFarmId) : null;
+        if (localFarmId == null) continue; // unknown farm locally — skip to avoid orphans
         final localId = await SyncMeta.findLocalId('inventory', serverId);
         final item = InventoryItemModel(
           id: localId ?? 'srv_$serverId',
+          farmId: localFarmId,
           name: si['name']?.toString() ?? '',
           category: si['category']?.toString() ?? 'feed',
           quantity: (si['currentQty'] as num?)?.toDouble() ?? 0,
@@ -720,7 +724,7 @@ class SyncService {
         'farmId': farmServerId,
         if (flockServerId != null) 'flockId': flockServerId,
         'vaccineName': e.name,
-        'dueDate': e.dueDate.toIso8601String(),
+        'dueDate': e.dueDate.toUtc().toIso8601String(),
         if (e.dose != null) 'dosage': e.dose,
         if (e.notes != null) 'notes': e.notes,
       };
@@ -735,7 +739,13 @@ class SyncService {
       if (record != null && record['id'] != null) {
         final eventServerId = record['id'].toString();
         await SyncMeta.markSynced('healthEvent', e.id, serverId: eventServerId);
-        if (isCreate && e.isCompleted) {
+        // The PUT payload above has no status/administeredDate fields — this is
+        // the only path that actually marks a vaccination administered
+        // server-side, so it must run on updates too, not just first-time
+        // creation (isCreate was previously the only trigger, which meant
+        // administering an already-synced event — the normal real-world case
+        // — never reached the server at all).
+        if (e.isCompleted) {
           await apiPatch('/health/$eventServerId/administer', {});
         }
         pushed++;
@@ -800,7 +810,7 @@ class SyncService {
         'week': w.week,
         'averageWeightG': w.avgWeightGrams,
         'sampleSize': w.sampleSize,
-        'date': w.date.toIso8601String(),
+        'date': w.date.toUtc().toIso8601String(),
       };
 
       final serverId = await SyncMeta.getServerId('weight', w.id);
@@ -865,7 +875,7 @@ class SyncService {
         'diseaseName': d.diseaseName,
         'affectedCount': d.affectedCount,
         if (d.treatment != null) 'treatment': d.treatment,
-        'date': d.date.toIso8601String(),
+        'date': d.date.toUtc().toIso8601String(),
         if (d.notes != null) 'notes': d.notes,
       };
 
@@ -934,11 +944,15 @@ class SyncService {
       if (itemServerId == null) continue;
 
       final res = await apiPost('/inventory/$itemServerId/stock', {
-        'action': 'added',
+        'action': e.action,
         'quantity': e.quantity,
         'totalCost': e.amount,
-        'date': e.date.toIso8601String(),
+        'date': e.date.toUtc().toIso8601String(),
         if (e.notes != null) 'notes': e.notes,
+        // False for an item's initial stock — already counted via the
+        // item's own creation quantity; applying it again here would
+        // double-count. True for a genuine restock not reflected elsewhere.
+        'applyToQuantity': e.appliesToInventory,
       });
 
       if (res != null && res['activity'] != null) {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/task_model.dart';
+import '../../providers/farm_provider.dart';
 import '../../providers/task_provider.dart';
 import '../kk_sheet.dart';
 
@@ -24,6 +25,7 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
   String _birdType = 'broiler';
   String _period = 'morning';
   DateTime _date = DateTime.now();
+  String? _farmId;
 
   @override
   void dispose() {
@@ -45,12 +47,13 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
   Future<void> _save() async {
     final name = _nameCtrl.text.trim();
     final time = _timeCtrl.text.trim();
-    if (name.isEmpty || time.isEmpty) return;
+    if (name.isEmpty || time.isEmpty || _farmId == null) return;
 
     final label = _birdTypeOptions.firstWhere((t) => t.$1 == _birdType).$2;
 
     final task = TaskModel(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
+      farmId: _farmId!,
       name: name,
       birdType: _birdType,
       badgeLabel: label,
@@ -66,12 +69,24 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final farms = ref.watch(farmProvider);
+    if (_farmId == null && farms.isNotEmpty) _farmId = farms.first.id;
+
     return KkSheet(
       title: 'Add Task',
       saveLabel: 'Add Task',
       onSave: _save,
       child: Column(
         children: [
+          KkField(
+            label: 'Farm',
+            child: DropdownButtonFormField<String>(
+              value: _farmId,
+              decoration: const InputDecoration(),
+              items: farms.map((f) => DropdownMenuItem(value: f.id, child: Text(f.name))).toList(),
+              onChanged: (v) => setState(() => _farmId = v),
+            ),
+          ),
           KkField(
             label: 'Task Name',
             child: TextFormField(

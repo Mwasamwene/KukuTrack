@@ -31,6 +31,8 @@ class TaskNotifier extends StateNotifier<List<TaskModel>> {
     await _loadForDate(date);
   }
 
+  Future<void> reload() => _loadForDate(_currentDate);
+
   Future<void> toggle(String id) async {
     final task = state.firstWhere((t) => t.id == id);
     final updated = task.copyWith(isDone: !task.isDone, isOverdue: false);
@@ -69,6 +71,7 @@ class TaskNotifier extends StateNotifier<List<TaskModel>> {
         final taskId = '${dateKey}_${flock.id}_${tmpl.id}';
         final task = TaskModel(
           id: taskId,
+          farmId: flock.farmId,
           name: '${tmpl.name} · ${flock.houseName}',
           birdType: flock.birdType,
           badgeLabel: flock.birdTypeLabel,

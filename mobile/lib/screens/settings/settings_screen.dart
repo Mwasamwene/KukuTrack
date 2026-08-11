@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/utils/responsive.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../providers/sync_provider.dart';
 import '../../widgets/notif_button.dart';
 import '../../widgets/forms/lookup_manager_sheet.dart';
 import '../../widgets/forms/task_templates_sheet.dart';
@@ -16,6 +18,12 @@ class SettingsScreen extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
     final auth = ref.watch(authProvider);
+    final sync = ref.watch(syncProvider);
+    final syncValue = sync.isSyncing
+        ? 'Syncing…'
+        : sync.lastSyncAt != null
+            ? 'Synced ${DateFormat('h:mm a').format(sync.lastSyncAt!)}'
+            : 'Tap to sync';
     final roleLabel = switch (auth.userRole?.toLowerCase()) {
       'manager' => 'Manager',
       'staff' => 'Staff',
@@ -158,6 +166,18 @@ class SettingsScreen extends ConsumerWidget {
             value: settings['sync'] ?? true,
             onChanged: (_) => notifier.toggle('sync'),
           ),
+          _InfoRow(
+            icon: Icons.sync_rounded,
+            label: 'Sync Now',
+            value: syncValue,
+            onTap: sync.isSyncing ? null : () => ref.read(syncProvider.notifier).syncNow(),
+          ),
+          if (sync.error != null)
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: context.r(14), vertical: context.r(8)),
+              child: Text('Sync failed: ${sync.error}',
+                  style: TextStyle(fontSize: context.sp(11), color: AppColors.red)),
+            ),
           SizedBox(height: context.r(20)),
 
           // App info section

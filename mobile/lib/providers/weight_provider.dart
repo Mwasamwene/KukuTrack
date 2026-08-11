@@ -15,6 +15,8 @@ class WeightNotifier extends StateNotifier<List<WeightRecordModel>> {
     state = rows.map(WeightRecordModel.fromMap).toList();
   }
 
+  Future<void> reload() => _load();
+
   Future<void> add(WeightRecordModel record) async {
     await _db.upsert('weights', record.toMap());
     await SyncMeta.markDirty('weight', record.id);

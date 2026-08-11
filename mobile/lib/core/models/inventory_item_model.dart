@@ -1,5 +1,6 @@
 class InventoryItemModel {
   final String id;
+  final String farmId;
   final String name;
   final String category; // feed | equipment | medication
   final double quantity;
@@ -12,6 +13,7 @@ class InventoryItemModel {
 
   const InventoryItemModel({
     required this.id,
+    required this.farmId,
     required this.name,
     required this.category,
     required this.quantity,
@@ -41,6 +43,7 @@ class InventoryItemModel {
 
   InventoryItemModel copyWith({
     String? id,
+    String? farmId,
     String? name,
     String? category,
     double? quantity,
@@ -53,6 +56,7 @@ class InventoryItemModel {
   }) =>
       InventoryItemModel(
         id: id ?? this.id,
+        farmId: farmId ?? this.farmId,
         name: name ?? this.name,
         category: category ?? this.category,
         quantity: quantity ?? this.quantity,
@@ -66,6 +70,7 @@ class InventoryItemModel {
 
   factory InventoryItemModel.fromMap(Map m) => InventoryItemModel(
         id: (m['id'] ?? '').toString(),
+        farmId: (m['farmId'] ?? '').toString(),
         name: (m['name'] ?? '').toString(),
         category: (m['category'] ?? 'feed').toString(),
         quantity: double.tryParse(m['quantity'].toString()) ?? 0,
@@ -79,6 +84,7 @@ class InventoryItemModel {
 
   Map<String, dynamic> toMap() => {
         'id': id,
+        'farmId': farmId,
         'name': name,
         'category': category,
         'quantity': quantity,

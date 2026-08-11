@@ -16,6 +16,8 @@ class MortalityNotifier extends StateNotifier<List<MortalityModel>> {
       ..sort((a, b) => b.date.compareTo(a.date));
   }
 
+  Future<void> reload() => _load();
+
   Future<void> add(MortalityModel record) async {
     await _db.upsert('mortality', record.toMap());
     await SyncMeta.markDirty('mortality', record.id);

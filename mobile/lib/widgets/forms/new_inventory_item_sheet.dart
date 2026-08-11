@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/expenditure_model.dart';
 import '../../core/models/inventory_item_model.dart';
 import '../../providers/expenditure_provider.dart';
+import '../../providers/farm_provider.dart';
 import '../../providers/inventory_provider.dart';
 import '../../providers/lookups_provider.dart';
 import '../kk_sheet.dart';
@@ -17,9 +18,11 @@ class NewInventoryItemSheet extends ConsumerStatefulWidget {
 }
 
 class _NewInventoryItemSheetState extends ConsumerState<NewInventoryItemSheet> {
+  final _formKey = GlobalKey<FormState>();
   String _category = 'feed';
   String _unit = 'kg';
   String _supplier = 'Other';
+  String? _farmId;
   String _nameSelection = _kCustomName;
   final _customNameCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController();
@@ -50,14 +53,16 @@ class _NewInventoryItemSheetState extends ConsumerState<NewInventoryItemSheet> {
   }
 
   Future<void> _save() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
     final name = _nameSelection == _kCustomName ? _customNameCtrl.text.trim() : _nameSelection;
-    if (name.isEmpty) return;
+    if (name.isEmpty || _farmId == null) return;
 
     final quantity = double.tryParse(_qtyCtrl.text) ?? 0;
     final pricePerUnit = double.tryParse(_priceCtrl.text) ?? 0;
 
     final item = InventoryItemModel(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
+      farmId: _farmId!,
       name: name,
       category: _category,
       quantity: quantity,
@@ -85,6 +90,7 @@ class _NewInventoryItemSheetState extends ConsumerState<NewInventoryItemSheet> {
             date: DateTime.now(),
             itemId: item.id,
             itemName: name,
+            appliesToInventory: false,
           ));
     }
 
@@ -101,13 +107,26 @@ class _NewInventoryItemSheetState extends ConsumerState<NewInventoryItemSheet> {
     if (_nameSelection != _kCustomName && !itemNames.contains(_nameSelection)) {
       _nameSelection = itemNames.isNotEmpty ? itemNames.first : _kCustomName;
     }
+    final farms = ref.watch(farmProvider);
+    if (_farmId == null && farms.isNotEmpty) _farmId = farms.first.id;
 
     return KkSheet(
       title: 'New Inventory Item',
       saveLabel: 'Add Item',
       onSave: _save,
-      child: Column(
+      child: Form(
+        key: _formKey,
+        child: Column(
         children: [
+          KkField(
+            label: 'Farm',
+            child: DropdownButtonFormField<String>(
+              value: _farmId,
+              decoration: const InputDecoration(),
+              items: farms.map((f) => DropdownMenuItem(value: f.id, child: Text(f.name))).toList(),
+              onChanged: (v) => setState(() => _farmId = v),
+            ),
+          ),
           KkField(
             label: 'Category',
             child: DropdownButtonFormField<String>(
@@ -157,6 +176,11 @@ class _NewInventoryItemSheetState extends ConsumerState<NewInventoryItemSheet> {
                     controller: _qtyCtrl,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(hintText: '0'),
+                    validator: (v) {
+                      final n = double.tryParse(v ?? '');
+                      if (n == null || n <= 0) return 'Required';
+                      return null;
+                    },
                   ),
                 ),
               ),
@@ -205,7 +229,12 @@ class _NewInventoryItemSheetState extends ConsumerState<NewInventoryItemSheet> {
             child: TextFormField(
               controller: _priceCtrl,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(hintText: '0'),
+              decoration: const InputDecoration(hintText: 'Required'),
+              validator: (v) {
+                final n = double.tryParse(v ?? '');
+                if (n == null || n <= 0) return 'Required — needed to track feed/stock cost';
+                return null;
+              },
             ),
           ),
           KkField(
@@ -220,6 +249,7 @@ class _NewInventoryItemSheetState extends ConsumerState<NewInventoryItemSheet> {
           ),
           const SizedBox(height: 8),
         ],
+        ),
       ),
     );
   }

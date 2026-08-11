@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -6,7 +7,6 @@ import '../core/network/api_client.dart';
 
 class AuthState {
   final bool isLoggedIn;
-  final bool isOfflineMode;
   final bool isLoading;
   final String? error;
   final String? userName;
@@ -15,7 +15,6 @@ class AuthState {
 
   const AuthState({
     this.isLoggedIn = false,
-    this.isOfflineMode = false,
     this.isLoading = true,
     this.error,
     this.userName,
@@ -23,11 +22,10 @@ class AuthState {
     this.userRole,
   });
 
-  bool get isAuthenticated => isLoggedIn || isOfflineMode;
+  bool get isAuthenticated => isLoggedIn;
 
   AuthState copyWith({
     bool? isLoggedIn,
-    bool? isOfflineMode,
     bool? isLoading,
     String? error,
     String? userName,
@@ -36,7 +34,6 @@ class AuthState {
   }) =>
       AuthState(
         isLoggedIn: isLoggedIn ?? this.isLoggedIn,
-        isOfflineMode: isOfflineMode ?? this.isOfflineMode,
         isLoading: isLoading ?? this.isLoading,
         error: error,
         userName: userName ?? this.userName,
@@ -52,12 +49,15 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   static const _storage = FlutterSecureStorage();
   static const _userKey = 'kuku_user';
-  static const _offlineKey = 'kuku_offline';
+  static const _credEmailKey = 'kuku_cred_email';
+  static const _credHashKey = 'kuku_cred_hash';
+
+  static String _hashPassword(String password) =>
+      sha256.convert(utf8.encode('kukutrack_offline_v1:$password')).toString();
 
   Future<void> _init() async {
     final token = await getStoredToken();
     final userJson = await _storage.read(key: _userKey);
-    final offlineMode = await _storage.read(key: _offlineKey);
 
     if (token != null && userJson != null) {
       try {
@@ -73,16 +73,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
       } catch (_) {}
     }
 
-    if (offlineMode == 'true') {
-      state = const AuthState(isOfflineMode: true, isLoading: false);
-      return;
-    }
-
     state = const AuthState(isLoading: false);
   }
 
   Future<bool> login(String email, String password) async {
     state = state.copyWith(isLoading: true, error: null);
+    final normalizedEmail = email.trim().toLowerCase();
     try {
       final res = await http
           .post(
@@ -99,7 +95,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
         if (token != null) {
           await saveToken(token);
           await _storage.write(key: _userKey, value: jsonEncode(user));
-          await _storage.delete(key: _offlineKey);
+          await _storage.write(key: _credEmailKey, value: normalizedEmail);
+          await _storage.write(key: _credHashKey, value: _hashPassword(password));
           state = AuthState(
             isLoggedIn: true,
             isLoading: false,
@@ -118,20 +115,39 @@ class AuthNotifier extends StateNotifier<AuthState> {
       );
       return false;
     } catch (_) {
-      state = state.copyWith(isLoading: false, error: 'Cannot reach server');
+      // Can't reach the server — fall back to the credentials cached from
+      // this device's last successful online login for this account.
+      final cachedEmail = await _storage.read(key: _credEmailKey);
+      final cachedHash = await _storage.read(key: _credHashKey);
+      final userJson = await _storage.read(key: _userKey);
+
+      if (cachedEmail == normalizedEmail && cachedHash == _hashPassword(password) && userJson != null) {
+        final user = jsonDecode(userJson) as Map;
+        state = AuthState(
+          isLoggedIn: true,
+          isLoading: false,
+          userName: user['name']?.toString(),
+          userEmail: user['email']?.toString(),
+          userRole: user['role']?.toString(),
+        );
+        return true;
+      }
+
+      state = state.copyWith(
+        isLoading: false,
+        error: cachedEmail == null
+            ? 'Cannot reach server. Connect to the internet for your first sign-in.'
+            : 'Cannot reach server, and these credentials don\'t match your last sign-in on this device.',
+      );
       return false;
     }
   }
 
-  Future<void> useOfflineMode() async {
-    await _storage.write(key: _offlineKey, value: 'true');
-    state = const AuthState(isOfflineMode: true, isLoading: false);
-  }
-
   Future<void> logout() async {
     await deleteToken();
-    await _storage.delete(key: _userKey);
-    await _storage.delete(key: _offlineKey);
+    // Keep the cached profile + credential hash so this account can still
+    // sign back in offline on this device — only the active session token
+    // (which requires connectivity to reissue) is cleared.
     state = const AuthState(isLoading: false);
   }
 }

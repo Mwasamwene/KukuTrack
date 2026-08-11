@@ -1,12 +1,45 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/models/expenditure_model.dart';
 import '../../core/models/feed_log_model.dart';
+import '../../core/models/flock_model.dart';
 import '../../core/utils/responsive.dart';
+import '../../providers/expenditure_provider.dart';
 import '../../providers/feed_log_provider.dart';
 import '../../providers/flock_provider.dart';
 import '../../providers/inventory_provider.dart';
+import '../../providers/task_provider.dart';
 import '../kk_sheet.dart';
+
+/// Loose keyword match between a feed item's name and a flock's bird type —
+/// there's no explicit tagging linking feed items to bird types, so this is
+/// a soft heuristic to catch obvious mismatches (e.g. Layer Mash picked for
+/// a broiler batch), not a strict rule. Generic stage names (chick/starter/
+/// grower) are assumed to apply to any young bird type.
+bool _feedMatchesBirdType(String itemName, String birdType) {
+  final name = itemName.toLowerCase();
+  final type = birdType.toLowerCase();
+  if (name.contains(type)) return true;
+  if (type == 'improved' && name.contains('kienyeji')) return true;
+  const genericStages = ['chick', 'starter', 'grower', 'finisher'];
+  return genericStages.any((s) => name.contains(s));
+}
+
+Future<bool> _confirm(BuildContext context, {required String title, required String message}) async {
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Continue')),
+      ],
+    ),
+  );
+  return result ?? false;
+}
 
 class RecordFeedSheet extends ConsumerStatefulWidget {
   const RecordFeedSheet({super.key});
@@ -38,6 +71,25 @@ class _RecordFeedSheetState extends ConsumerState<RecordFeedSheet> {
     if (picked != null) setState(() => _date = picked);
   }
 
+  bool _fedOnDate(List<FeedLogModel> logs, String flockId, DateTime day) {
+    return logs.any((l) =>
+        l.flockId == flockId && l.date.year == day.year && l.date.month == day.month && l.date.day == day.day);
+  }
+
+  /// Whether a "Feed ... [house]" task for this date is still pending —
+  /// tasks aren't linked to a flock by id, so this matches on the house name
+  /// appearing in the task name (the same convention the age-based task
+  /// generator uses, e.g. "Feed broilers · House A").
+  bool _hasPendingFeedTask(FlockModel flock, DateTime day) {
+    final houseKey = flock.houseName.trim().toLowerCase();
+    if (houseKey.isEmpty) return false;
+    return ref.read(taskProvider).any((t) =>
+        !t.isDone &&
+        t.date.year == day.year && t.date.month == day.month && t.date.day == day.day &&
+        t.name.toLowerCase().contains('feed') &&
+        t.name.toLowerCase().contains(houseKey));
+  }
+
   Future<void> _save() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_itemId == null || _flockId == null) return;
@@ -49,8 +101,44 @@ class _RecordFeedSheetState extends ConsumerState<RecordFeedSheet> {
     final flocks = ref.read(flockProvider);
     final flock = flocks.firstWhere((f) => f.id == _flockId);
 
-    // Deduct from inventory stock
+    if (!_feedMatchesBirdType(item.name, flock.birdType)) {
+      final ok = await _confirm(
+        context,
+        title: 'Feed may not match batch',
+        message: '"${item.name}" doesn\'t look like feed for ${flock.birdTypeLabel} birds '
+            '(${flock.displayLabel}). Continue anyway?',
+      );
+      if (!ok || !mounted) return;
+    }
+
+    final alreadyFed = _fedOnDate(ref.read(feedLogProvider), flock.id, _date);
+    if (alreadyFed && !_hasPendingFeedTask(flock, _date)) {
+      final ok = await _confirm(
+        context,
+        title: 'Already recorded',
+        message: 'Feed has already been recorded for ${flock.displayLabel} on this date. Record again?',
+      );
+      if (!ok || !mounted) return;
+    }
+
+    // Deduct from inventory stock — locally for instant UI feedback, and via
+    // a 'removed' ledger entry so the deduction actually reaches the server
+    // (PUT /inventory/:id ignores currentQty; without this the deduction
+    // would get silently overwritten back to the un-deducted amount on the
+    // next sync's pull).
     await invNotifier.deductStock(_itemId!, amount);
+    await ref.read(expenditureProvider.notifier).add(ExpenditureModel(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          category: item.expenditureCategoryLabel,
+          description: '${item.name} — ${amount.toStringAsFixed(amount % 1 == 0 ? 0 : 1)} ${item.unit} fed to ${flock.displayLabel}',
+          amount: 0,
+          quantity: amount,
+          date: _date,
+          itemId: item.id,
+          itemName: item.name,
+          appliesToInventory: true,
+          action: 'removed',
+        ));
 
     // Save feed log record
     final log = FeedLogModel(

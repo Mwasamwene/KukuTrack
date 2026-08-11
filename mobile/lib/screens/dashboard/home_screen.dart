@@ -4,9 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/utils/responsive.dart';
+import '../../providers/alert_provider.dart';
 import '../../providers/egg_provider.dart';
 import '../../providers/flock_provider.dart';
-import '../../providers/health_provider.dart';
 import '../../providers/inventory_provider.dart';
 import '../../providers/mortality_provider.dart';
 import '../../providers/task_provider.dart';
@@ -34,6 +34,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String _trendTab = 'Broiler';
   bool _trendTabInitialized = false;
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => ref.read(alertProvider.notifier).refresh());
+  }
+
   void _openSheet(Widget sheet) {
     showModalBottomSheet(
       context: context,
@@ -51,10 +57,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final taskNotifier = ref.read(taskProvider.notifier);
     final mortality = ref.watch(mortalityProvider);
     final inventory = ref.watch(inventoryProvider);
-    final invNotifier = ref.read(inventoryProvider.notifier);
     final eggs = ref.watch(eggProvider);
     final allWeights = ref.watch(weightProvider);
-    final overdueHealth = ref.watch(healthProvider).where((e) => e.isOverdue).toList();
+    final visibleAlerts = ref.watch(visibleAlertsProvider);
 
     // Active flocks only
     final activeFlocks = flocks.where((f) => f.status == 'active').toList();
@@ -107,7 +112,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           .reduce((a, b) => a < b ? a : b);
     }
 
-    final lowStockItems = invNotifier.lowStock;
 
     // Broiler weight chart
     final firstBroilerId = broilerFlocks.isNotEmpty ? broilerFlocks.first.id : '';
@@ -316,26 +320,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   style: TextStyle(
                       fontSize: context.sp(14), fontWeight: FontWeight.w700, color: AppColors.n900)),
               const Spacer(),
-              if (overdueHealth.isEmpty && lowStockItems.isEmpty)
+              if (visibleAlerts.isEmpty)
                 Text('All clear ✓',
                     style: TextStyle(
                         fontSize: context.sp(12), color: AppColors.primary, fontWeight: FontWeight.w500)),
             ],
           ),
           SizedBox(height: context.r(10)),
-          ...overdueHealth.take(2).map((e) => AlertBanner(
-                icon: Icons.warning_amber_rounded,
-                title: '${e.name} overdue',
-                sub: e.flockName,
-                tag: 'Urgent',
-              )),
-          ...lowStockItems.take(2).map((i) => AlertBanner.warning(
-                icon: Icons.bolt_rounded,
-                title: '${i.name} stock low',
-                sub: '${i.quantity.toStringAsFixed(0)} ${i.unit} remaining',
-                tag: i.daysRemaining >= 0 ? '~${i.daysRemaining} days left' : null,
-              )),
-          if (overdueHealth.isEmpty && lowStockItems.isEmpty)
+          ...visibleAlerts.take(4).map((a) => a.severity == 'critical'
+              ? AlertBanner(
+                  icon: alertIcon(a.ruleType),
+                  title: a.title,
+                  sub: a.body ?? '',
+                )
+              : AlertBanner.warning(
+                  icon: alertIcon(a.ruleType),
+                  title: a.title,
+                  sub: a.body ?? '',
+                )),
+          if (visibleAlerts.isEmpty)
             Container(
               padding: EdgeInsets.all(context.r(16)),
               decoration: BoxDecoration(color: AppColors.n100, borderRadius: BorderRadius.circular(12)),
