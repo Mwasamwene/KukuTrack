@@ -81,13 +81,20 @@ router.put('/:id', auth, (req, res) => {
 
 router.post('/:id/stock', auth, (req, res) => {
   try {
-    const { action, quantity, totalCost, date, notes, farmId } = req.body;
+    const { action, quantity, totalCost, date, notes, farmId, applyToQuantity } = req.body;
     const item = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(req.params.id);
     if (!item) return res.status(404).json({ error: 'Item not found' });
-    const delta = action === 'added' ? quantity : -quantity;
-    const newQty = Math.max(0, item.current_qty + delta);
-    db.prepare("UPDATE inventory_items SET current_qty = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(newQty, item.id);
+    // applyToQuantity defaults true for backward compatibility. Callers pass
+    // false when the quantity is already reflected elsewhere (e.g. an item's
+    // initial stock, already set by its own creation payload) — this still
+    // logs the ledger entry for cost/expense tracking, just skips mutating
+    // current_qty a second time.
+    if (applyToQuantity !== false) {
+      const delta = action === 'added' ? quantity : -quantity;
+      const newQty = Math.max(0, item.current_qty + delta);
+      db.prepare("UPDATE inventory_items SET current_qty = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(newQty, item.id);
+    }
     const result = db
       .prepare(
         `INSERT INTO stock_activities (farm_id, item_id, action, quantity, total_cost, date, notes)

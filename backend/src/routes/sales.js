@@ -15,6 +15,18 @@ router.get('/', auth, (req, res) => {
       sql += ' AND s.is_credit = ?';
       params.push(req.query.isCredit === 'true' ? 1 : 0);
     }
+    if (req.query.flock) {
+      sql += ' AND s.flock_id = ?';
+      params.push(Number(req.query.flock));
+    }
+    if (req.query.from) {
+      sql += ' AND s.date >= ?';
+      params.push(req.query.from);
+    }
+    if (req.query.to) {
+      sql += ' AND s.date <= ?';
+      params.push(req.query.to);
+    }
     sql += ' ORDER BY s.date DESC';
     const rows = db.prepare(sql).all(...params);
     const sales = rows.map((row) => {

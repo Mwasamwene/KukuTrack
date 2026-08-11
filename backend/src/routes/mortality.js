@@ -28,14 +28,18 @@ router.get('/', auth, (req, res) => {
 
 router.post('/', auth, (req, res) => {
   try {
-    const { farmId, flockId, count, cause, date, notes } = req.body;
+    const { farmId, flockId, count, cause, date, notes, applyToFlock } = req.body;
     const result = db
       .prepare(
         `INSERT INTO mortality_records (farm_id, flock_id, count, cause, date, notes)
          VALUES (?, ?, ?, ?, ?, ?)`
       )
       .run(farmId, flockId || null, count || 0, cause || null, date || null, notes || null);
-    if (flockId && count) {
+    // applyToFlock defaults true for backward compatibility. Callers pass
+    // false when the flock's current_count already reflects this death count
+    // via its own sync (the mobile app decrements locally and pushes the
+    // flock separately) — otherwise the deduction would apply twice.
+    if (flockId && count && applyToFlock !== false) {
       db.prepare("UPDATE flocks SET current_count = MAX(0, current_count - ?), updated_at = datetime('now') WHERE id = ?")
         .run(count, flockId);
     }

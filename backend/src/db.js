@@ -28,6 +28,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS farm_workers (
     farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'worker',
+    created_at TEXT DEFAULT (datetime('now')),
     PRIMARY KEY (farm_id, user_id)
   );
   CREATE TABLE IF NOT EXISTS flocks (
@@ -177,7 +179,72 @@ db.exec(`
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
   );
+  CREATE TABLE IF NOT EXISTS alert_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    farm_id INTEGER NOT NULL REFERENCES farms(id),
+    type TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    config TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    farm_id INTEGER NOT NULL REFERENCES farms(id),
+    rule_type TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'warning',
+    title TEXT NOT NULL,
+    body TEXT,
+    entity_type TEXT,
+    entity_id INTEGER,
+    dedupe_key TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    read_by INTEGER REFERENCES users(id),
+    read_at TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_alerts_farm_status ON alerts(farm_id, status);
+  CREATE TABLE IF NOT EXISTS assistant_conversations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    farm_id INTEGER NOT NULL REFERENCES farms(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    title TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS assistant_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS assistant_pending_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+    tool_use_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    tool_input TEXT NOT NULL,
+    preview TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_assistant_messages_conv ON assistant_messages(conversation_id);
 `);
+
+db.exec('DROP INDEX IF EXISTS idx_alerts_dedupe_open');
+db.exec(
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_dedupe_active ON alerts(farm_id, dedupe_key) WHERE status != 'resolved'`
+);
+
+const farmWorkerColumns = db.prepare('PRAGMA table_info(farm_workers)').all().map((c) => c.name);
+if (!farmWorkerColumns.includes('role')) {
+  db.exec("ALTER TABLE farm_workers ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");
+}
+if (!farmWorkerColumns.includes('created_at')) {
+  db.exec("ALTER TABLE farm_workers ADD COLUMN created_at TEXT DEFAULT (datetime('now'))");
+}
 
 const BOOL_FIELDS = new Set(['done', 'overdue', 'recurring', 'isCredit', 'isPaid']);
 

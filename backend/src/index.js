@@ -18,6 +18,10 @@ const inventoryRoutes = require('./routes/inventory');
 const healthRoutes = require('./routes/health');
 const weightRoutes = require('./routes/weights');
 const dashboardRoutes = require('./routes/dashboard');
+const reportRoutes = require('./routes/reports');
+const teamRoutes = require('./routes/team');
+const alertRoutes = require('./routes/alerts');
+const assistantRoutes = require('./routes/assistant');
 
 const app = express();
 
@@ -38,6 +42,10 @@ app.use('/api/inventory', inventoryRoutes);
 app.use('/api/health', healthRoutes);
 app.use('/api/weights', weightRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/reports', reportRoutes);
+app.use('/api/team', teamRoutes);
+app.use('/api/alerts', alertRoutes);
+app.use('/api/assistant', assistantRoutes);
 
 app.get('/api/ping', (req, res) => res.json({ ok: true, ts: Date.now() }));
 

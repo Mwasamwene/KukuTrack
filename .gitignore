@@ -3,6 +3,11 @@
 .env.local
 .env.*.local
 
+# SQLite database (contains real user data - never commit)
+*.db
+*.db-shm
+*.db-wal
+
 # Node.js
 node_modules/
 npm-debug.log*
